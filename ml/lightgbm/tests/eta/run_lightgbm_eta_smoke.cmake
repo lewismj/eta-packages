@@ -23,16 +23,26 @@ set(lightgbm_root "${FIXTURE_ROOT}/lightgbm")
 set(app_root "${FIXTURE_ROOT}/app")
 set(app_tests_root "${app_root}/tests")
 set(lightgbm_src_root "${lightgbm_root}/src")
-set(lightgbm_native_root "${lightgbm_root}/native/test")
+
+if("${HOST_TARGET_TRIPLE}" MATCHES "^x86_64-")
+    set(host_arch "amd64")
+elseif("${HOST_TARGET_TRIPLE}" MATCHES "^aarch64-")
+    set(host_arch "arm64")
+else()
+    message(FATAL_ERROR
+        "Unsupported HOST_TARGET_TRIPLE architecture for test fixture: ${HOST_TARGET_TRIPLE}")
+endif()
+
+set(lightgbm_libs_root "${lightgbm_root}/native/${host_arch}/libs")
 
 file(REMOVE_RECURSE "${FIXTURE_ROOT}")
 file(MAKE_DIRECTORY
     "${lightgbm_src_root}/ml"
-    "${lightgbm_native_root}"
+    "${lightgbm_libs_root}"
     "${app_tests_root}")
 
 get_filename_component(sidecar_name "${SIDECAR_BINARY}" NAME)
-set(staged_sidecar "${lightgbm_native_root}/${sidecar_name}")
+set(staged_sidecar "${lightgbm_libs_root}/${sidecar_name}")
 
 file(COPY_FILE "${PACKAGE_SOURCE_ROOT}/src/ml/lightgbm.eta"
                "${lightgbm_src_root}/ml/lightgbm.eta")
@@ -43,7 +53,7 @@ file(SHA256 "${staged_sidecar}" sidecar_sha256)
 
 file(WRITE "${lightgbm_root}/eta.toml"
 "[package]
-name = \"eta-lightgbm-sidecar\"
+name = \"eta-lightgbm\"
 version = \"0.1.0\"
 license = \"MIT\"
 
@@ -58,7 +68,7 @@ entry = \"eta_register_lgbm_extension_v1\"
 
 [[native.targets]]
 triple = \"${HOST_TARGET_TRIPLE}\"
-artifact = \"native/test/${sidecar_name}\"
+artifact = \"native/${host_arch}/libs/${sidecar_name}\"
 sha256 = \"${sidecar_sha256}\"
 ")
 
@@ -72,7 +82,7 @@ license = \"MIT\"
 eta = \">=0.6, <0.8\"
 
 [dependencies]
-eta-lightgbm-sidecar = { path = \"../lightgbm\" }
+eta-lightgbm = { path = \"../lightgbm\" }
 ")
 
 file(WRITE "${app_root}/eta.lock"
@@ -82,17 +92,17 @@ file(WRITE "${app_root}/eta.lock"
 name = \"lightgbm_app\"
 version = \"0.1.0\"
 source = \"root\"
-dependencies = [\"eta-lightgbm-sidecar@0.1.0\"]
+dependencies = [\"eta-lightgbm@0.1.0\"]
 
 [[package]]
-name = \"eta-lightgbm-sidecar\"
+name = \"eta-lightgbm\"
 version = \"0.1.0\"
 source = \"path+../lightgbm\"
 native_id = \"eta.lgbm.sidecar\"
 native_abi = \"eta-native-v1\"
 native_entry = \"eta_register_lgbm_extension_v1\"
 native_target_triple = \"${HOST_TARGET_TRIPLE}\"
-native_artifact_relpath = \"native/test/${sidecar_name}\"
+native_artifact_relpath = \"native/${host_arch}/libs/${sidecar_name}\"
 native_sha256 = \"${sidecar_sha256}\"
 dependencies = []
 ")

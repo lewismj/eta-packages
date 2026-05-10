@@ -1,5 +1,5 @@
 [package]
-name = "eta-lightgbm-sidecar"
+name = "eta-lightgbm"
 version = "0.1.0"
 license = "MIT"
 
@@ -14,20 +14,20 @@ entry = "eta_register_lgbm_extension_v1"
 
 [[native.targets]]
 triple = "x86_64-pc-windows-msvc"
-artifact = "native/windows-x64/eta_lightgbm_sidecar.dll"
-sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+artifact = "native/amd64/libs/eta_lightgbm.dll"
+sha256 = "59307c28bf5904d0232feeea293425d6f5045137ae7e3704aefe70a5e92f323d"
 
 [[native.targets]]
 triple = "x86_64-unknown-linux-gnu"
-artifact = "native/linux-x64/libeta_lightgbm_sidecar.so"
+artifact = "native/amd64/libs/libeta_lightgbm.so"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 
 [[native.targets]]
 triple = "x86_64-apple-darwin"
-artifact = "native/macos-x64/libeta_lightgbm_sidecar.dylib"
+artifact = "native/amd64/libs/libeta_lightgbm.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 
 [[native.targets]]
 triple = "aarch64-apple-darwin"
-artifact = "native/macos-arm64/libeta_lightgbm_sidecar.dylib"
+artifact = "native/arm64/libs/libeta_lightgbm.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
