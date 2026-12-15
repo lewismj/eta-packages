@@ -1,10 +1,10 @@
 [package]
 name = "eta-duckdb"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
 
 [compatibility]
-eta = ">=0.0, <0.8"
+eta = ">=0.4.0, <0.5"
 
 [native]
 kind = "sidecar"
@@ -25,24 +25,29 @@ primitives = [
 [[native.targets]]
 triple = "x86_64-pc-windows-msvc"
 artifact = "libs/amd64/eta_duckdb.dll"
-sha256 = "9ad260ac221800605071dd771b87dd1e7d7f29c2d9e041a13205f1e6a986bae8"
+sha256 = "fdf67155db2858537bbc2033713bc27d0264d22606b0fd060f59b5b694538f47"
+url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.0/eta_duckdb-x86_64-pc-windows-msvc.dll"
 
 [[native.targets]]
 triple = "x86_64-unknown-linux-gnu"
 artifact = "libs/amd64/libeta_duckdb.so"
 sha256 = "57676deb075297d61201e21308635cdc3a00f1f12de529d4e1f3f387ce8546b8"
+url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.0/libeta_duckdb-x86_64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "aarch64-unknown-linux-gnu"
 artifact = "libs/arm64/libeta_duckdb.so"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.0/libeta_duckdb-aarch64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "x86_64-apple-darwin"
 artifact = "libs/amd64/libeta_duckdb.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.0/libeta_duckdb-x86_64-apple-darwin.dylib"
 
 [[native.targets]]
 triple = "aarch64-apple-darwin"
 artifact = "libs/arm64/libeta_duckdb.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.0/libeta_duckdb-aarch64-apple-darwin.dylib"

@@ -1,0 +1,22 @@
+# Build trees and release assets
+build*/
+cmake-build-*/
+out/
+dist/
+
+# Built sidecars: published as release assets, not committed
+*.dll
+*.so
+*.dylib
+*.lib
+*.pdb
+*.exp
+
+# Package build outputs and lockfiles
+**/.eta/
+**/eta.lock
+
+.idea/
+.vs/
+.vscode/
+__pycache__/

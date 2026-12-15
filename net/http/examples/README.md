@@ -1,4 +1,4 @@
-# Net cookbook examples
+# eta-http examples
 
 These examples demonstrate the `eta-http` package and the `(import net.http)`
 module.
@@ -8,7 +8,7 @@ application. The package-local smoke tests run them against the offline loopback
 fixture at:
 
 ```text
-packages/net/native/http/tests/fixtures/loopback_server.py
+net/http/tests/fixtures/loopback_server.py
 ```
 
 ## Examples
@@ -199,5 +199,5 @@ For the complete HTTP API, including all session/request options, response
 helpers, forms, multipart bodies, URL helpers, and native build details, see:
 
 ```text
-packages/net/native/http/README.md
+net/http/README.md
 ```

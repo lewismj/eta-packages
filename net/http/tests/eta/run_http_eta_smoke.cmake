@@ -35,8 +35,8 @@ set(app_root "${FIXTURE_ROOT}/app")
 set(app_tests_root "${app_root}/tests")
 set(http_src_root "${http_root}/src")
 set(cookbook_net_root "${http_src_root}/cookbook/net")
-get_filename_component(repo_root "${PACKAGE_SOURCE_ROOT}/../../../.." ABSOLUTE)
-set(repo_cookbook_net_root "${repo_root}/cookbook/net")
+# The examples ship with the package and run as part of its smoke test.
+set(repo_cookbook_net_root "${PACKAGE_SOURCE_ROOT}/examples")
 
 if("${HOST_TARGET_TRIPLE}" MATCHES "^x86_64-")
     set(host_arch "amd64")

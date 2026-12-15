@@ -7,14 +7,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
-get_filename_component(ETA_REPO_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../.." ABSOLUTE)
-set(ETA_CORE_SRC_DIR "${ETA_REPO_ROOT_DIR}/eta/core/src")
-set(ETA_CORE_LIBRARY "" CACHE FILEPATH
-    "Path to prebuilt eta_core static library for standalone sidecar builds.")
-set(ETA_STDLIB_DIR "${ETA_REPO_ROOT_DIR}/stdlib" CACHE PATH
-    "Path to the Eta stdlib source directory.")
-set(ETA_ETAI_EXECUTABLE "" CACHE FILEPATH
-    "Path to etai, for the Eta smoke test of a standalone sidecar build (the top-level build uses its own etai).")
+# The Eta SDK: eta_core, its headers, and the eta, etai and stdlib of the
+# Eta release this package builds against. The eta-packages top level finds
+# it once; a package configured on its own finds it here. Point
+# CMAKE_PREFIX_PATH at the Eta install, e.g. -DCMAKE_PREFIX_PATH=C:/eta.
+if(NOT TARGET Eta::core)
+    include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/EtaVersion.cmake")
+    find_package(Eta ${ETA_REQUIRED_VERSION} REQUIRED)
+endif()
 
 if(POLICY CMP0167)
     cmake_policy(SET CMP0167 OLD)
@@ -27,29 +27,7 @@ eta_lightgbm_fetch()
 
 find_package(Boost 1.88 REQUIRED)
 
-function(eta_lightgbm_resolve_core_target out_target)
-    if(TARGET eta_core)
-        set(${out_target} eta_core PARENT_SCOPE)
-        return()
-    endif()
-
-    if(NOT "${ETA_CORE_LIBRARY}" STREQUAL "" AND EXISTS "${ETA_CORE_LIBRARY}")
-        if(NOT TARGET eta_core_imported)
-            add_library(eta_core_imported UNKNOWN IMPORTED)
-            set_target_properties(eta_core_imported PROPERTIES
-                IMPORTED_LOCATION "${ETA_CORE_LIBRARY}"
-            )
-        endif()
-        set(${out_target} eta_core_imported PARENT_SCOPE)
-        return()
-    endif()
-
-    message(FATAL_ERROR
-        "Could not resolve eta_core for eta_lightgbm. "
-        "Build eta_core first or pass -DETA_CORE_LIBRARY=/abs/path/to/libeta_core.{a,lib}")
-endfunction()
-
-eta_lightgbm_resolve_core_target(ETA_LIGHTGBM_CORE_TARGET)
+set(ETA_LIGHTGBM_CORE_TARGET Eta::core)
 
 if(NOT TARGET _lightgbm)
     message(FATAL_ERROR "Fetching LightGBM did not define the _lightgbm target.")
@@ -91,7 +69,6 @@ target_compile_definitions(eta_lightgbm PRIVATE
 # (per-thread) log level itself before each call.
 target_compile_definitions(eta_lightgbm PRIVATE ETA_LIGHTGBM_STATIC=1)
 target_include_directories(eta_lightgbm PRIVATE
-    ${ETA_CORE_SRC_DIR}
     ${ETA_LIGHTGBM_INCLUDE_DIR}
     ${Boost_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -145,7 +122,6 @@ set_target_properties(eta_lightgbm_unit_tests PROPERTIES
     CXX_SCAN_FOR_MODULES OFF
 )
 target_include_directories(eta_lightgbm_unit_tests PRIVATE
-    ${ETA_CORE_SRC_DIR}
     ${ETA_LIGHTGBM_INCLUDE_DIR}
     ${Boost_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -156,20 +132,8 @@ target_link_libraries(eta_lightgbm_unit_tests PRIVATE
 target_compile_definitions(eta_lightgbm_unit_tests PRIVATE ETA_LIGHTGBM_STATIC=1)
 add_test(NAME eta_lightgbm_unit_tests COMMAND eta_lightgbm_unit_tests)
 
-# etai: the top-level build's own; a standalone sidecar build must name one.
-if(TARGET etai)
-    set(_eta_lightgbm_etai "$<TARGET_FILE:etai>")
-else()
-    if(ETA_ETAI_EXECUTABLE STREQUAL "" OR NOT EXISTS "${ETA_ETAI_EXECUTABLE}")
-        message(FATAL_ERROR
-            "A standalone eta_lightgbm build needs -DETA_ETAI_EXECUTABLE=<path to etai> "
-            "for its Eta smoke test (got '${ETA_ETAI_EXECUTABLE}').")
-    endif()
-    set(_eta_lightgbm_etai "${ETA_ETAI_EXECUTABLE}")
-endif()
-if(NOT IS_DIRECTORY "${ETA_STDLIB_DIR}")
-    message(FATAL_ERROR "ETA_STDLIB_DIR does not exist: ${ETA_STDLIB_DIR}")
-endif()
+# eta, etai and the stdlib come from the Eta SDK (EtaConfig.cmake).
+set(_eta_lightgbm_etai "${ETAI_EXECUTABLE}")
 
 add_test(
     NAME eta_lightgbm_eta_smoke

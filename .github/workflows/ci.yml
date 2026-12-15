@@ -1,0 +1,75 @@
+name: ci
+
+# Builds and tests every package on Linux x64 against the Eta release named
+# below, using its bundle and SDK from github.com/lewismj/eta. Release assets
+# are built locally (scripts/release-package.*), not here.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # The Eta release the packages build against: keep it in step with
+  # cmake/EtaVersion.cmake (same major.minor).
+  ETA_RELEASE: v0.4.0
+
+jobs:
+  linux:
+    name: linux-x64
+    runs-on: ubuntu-24.04
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build libssl-dev python3 ccache
+
+      - name: Cache vcpkg binaries
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.vcpkg-cache
+          key: vcpkg-linux-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: vcpkg-linux-
+
+      - name: Install Boost via vcpkg
+        run: |
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          git clone --depth 1 https://github.com/microsoft/vcpkg.git /tmp/vcpkg
+          /tmp/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          /tmp/vcpkg/vcpkg install boost-headers:x64-linux boost-unordered:x64-linux boost-test:x64-linux
+
+      - name: Install Eta and its SDK
+        run: |
+          base="https://github.com/lewismj/eta/releases/download/${ETA_RELEASE}"
+          bundle="eta-${ETA_RELEASE}-linux-x86_64"
+          mkdir -p /tmp/eta-dl
+          curl -fsSL "${base}/${bundle}.tar.gz" -o /tmp/eta-dl/eta.tar.gz
+          curl -fsSL "${base}/eta-sdk-${ETA_RELEASE}-linux-x86_64.tar.gz" -o /tmp/eta-dl/eta-sdk.tar.gz
+          # Both unpack into ${bundle}/: the SDK adds include/ and lib/.
+          tar -xzf /tmp/eta-dl/eta.tar.gz -C /tmp/eta-dl
+          tar -xzf /tmp/eta-dl/eta-sdk.tar.gz -C /tmp/eta-dl
+          echo "ETA_PREFIX=/tmp/eta-dl/${bundle}" >> "$GITHUB_ENV"
+
+      - name: Cache compiler output
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: linux-packages
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${ETA_PREFIX}" \
+            -DCMAKE_TOOLCHAIN_FILE=/tmp/vcpkg/scripts/buildsystems/vcpkg.cmake \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

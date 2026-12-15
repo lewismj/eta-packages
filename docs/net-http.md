@@ -1,7 +1,7 @@
 # net.http
 
 HTTP/HTTPS client helpers backed by the `eta-http` native sidecar package
-(`packages/net/native/http`) and libcurl.
+(`net/http` in eta-packages) and libcurl.
 
 ```scheme
 (import net.http)

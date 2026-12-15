@@ -11,8 +11,8 @@ Pinned to DuckDB `v1.5.6`.
 
 Installed with Eta, this package needs no dependency entry: any program,
 inside a project or not, can import it. Its sidecar loads the first time a
-DuckDB primitive is called (its `eta.toml` declares them, see
-`docs/guide/packages.md`), so programs that never use DuckDB never load it.
+DuckDB primitive is called (its `eta.toml` declares them, see Eta's
+packages guide), so programs that never use DuckDB never load it.
 Where there is no build for the host (macOS and Linux arm64 today), that
 first call raises `runtime.native-unavailable` saying so.
 

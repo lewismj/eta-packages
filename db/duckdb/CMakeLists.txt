@@ -7,16 +7,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
-get_filename_component(ETA_REPO_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../.." ABSOLUTE)
-set(ETA_CORE_SRC_DIR "${ETA_REPO_ROOT_DIR}/eta/core/src")
-set(ETA_CORE_LIBRARY "" CACHE FILEPATH
-    "Path to prebuilt eta_core static library for standalone sidecar builds.")
-set(ETA_STDLIB_DIR "${ETA_REPO_ROOT_DIR}/stdlib" CACHE PATH
-    "Path to the Eta stdlib source directory.")
-set(ETA_ETA_EXECUTABLE "" CACHE FILEPATH
-    "Path to eta, for the Eta smoke test of a standalone sidecar build (the top-level build uses its own eta).")
-set(ETA_ETAI_EXECUTABLE "" CACHE FILEPATH
-    "Path to etai, for the Eta smoke test of a standalone sidecar build (the top-level build uses its own etai).")
+# The Eta SDK: eta_core, its headers, and the eta, etai and stdlib of the
+# Eta release this package builds against. The eta-packages top level finds
+# it once; a package configured on its own finds it here. Point
+# CMAKE_PREFIX_PATH at the Eta install, e.g. -DCMAKE_PREFIX_PATH=C:/eta.
+if(NOT TARGET Eta::core)
+    include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/EtaVersion.cmake")
+    find_package(Eta ${ETA_REQUIRED_VERSION} REQUIRED)
+endif()
 
 if(POLICY CMP0167)
     cmake_policy(SET CMP0167 OLD)
@@ -24,29 +22,7 @@ endif()
 
 find_package(Boost 1.88 REQUIRED)
 
-function(eta_duckdb_resolve_core_target out_target)
-    if(TARGET eta_core)
-        set(${out_target} eta_core PARENT_SCOPE)
-        return()
-    endif()
-
-    if(NOT "${ETA_CORE_LIBRARY}" STREQUAL "" AND EXISTS "${ETA_CORE_LIBRARY}")
-        if(NOT TARGET eta_core_imported)
-            add_library(eta_core_imported UNKNOWN IMPORTED)
-            set_target_properties(eta_core_imported PROPERTIES
-                IMPORTED_LOCATION "${ETA_CORE_LIBRARY}"
-            )
-        endif()
-        set(${out_target} eta_core_imported PARENT_SCOPE)
-        return()
-    endif()
-
-    message(FATAL_ERROR
-        "Could not resolve eta_core for eta_duckdb. "
-        "Build eta_core first or pass -DETA_CORE_LIBRARY=/abs/path/to/libeta_core.{a,lib}")
-endfunction()
-
-eta_duckdb_resolve_core_target(ETA_DUCKDB_CORE_TARGET)
+set(ETA_DUCKDB_CORE_TARGET Eta::core)
 
 # DuckDB is always built from the pinned upstream sources, so every build
 # has the same DuckDB.
@@ -131,7 +107,6 @@ if(ETA_DUCKDB_NEEDS_STATIC_DEFINE)
     )
 endif()
 target_include_directories(eta_duckdb PRIVATE
-    ${ETA_CORE_SRC_DIR}
     ${ETA_DUCKDB_INCLUDE_DIR}
     ${Boost_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -202,7 +177,6 @@ if(ETA_DUCKDB_NEEDS_STATIC_DEFINE)
     )
 endif()
 target_include_directories(eta_duckdb_unit_tests PRIVATE
-    ${ETA_CORE_SRC_DIR}
     ${ETA_DUCKDB_INCLUDE_DIR}
     ${Boost_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -222,25 +196,9 @@ if(ETA_DUCKDB_NEEDS_RUNTIME_DLL_COPY)
 endif()
 add_test(NAME eta_duckdb_unit_tests COMMAND eta_duckdb_unit_tests)
 
-# eta and etai: the top-level build's own; a standalone sidecar build must
-# name them.
-if(TARGET eta AND TARGET etai)
-    set(_eta_duckdb_eta "$<TARGET_FILE:eta>")
-    set(_eta_duckdb_etai "$<TARGET_FILE:etai>")
-else()
-    foreach(_exe IN ITEMS ETA_ETA_EXECUTABLE ETA_ETAI_EXECUTABLE)
-        if("${${_exe}}" STREQUAL "" OR NOT EXISTS "${${_exe}}")
-            message(FATAL_ERROR
-                "A standalone eta_duckdb build needs -D${_exe}=<path> "
-                "for its Eta smoke test (got '${${_exe}}').")
-        endif()
-    endforeach()
-    set(_eta_duckdb_eta "${ETA_ETA_EXECUTABLE}")
-    set(_eta_duckdb_etai "${ETA_ETAI_EXECUTABLE}")
-endif()
-if(NOT IS_DIRECTORY "${ETA_STDLIB_DIR}")
-    message(FATAL_ERROR "ETA_STDLIB_DIR does not exist: ${ETA_STDLIB_DIR}")
-endif()
+# eta, etai and the stdlib come from the Eta SDK (EtaConfig.cmake).
+set(_eta_duckdb_eta "${ETA_EXECUTABLE}")
+set(_eta_duckdb_etai "${ETAI_EXECUTABLE}")
 add_test(
     NAME eta_duckdb_eta_smoke
     COMMAND ${CMAKE_COMMAND}

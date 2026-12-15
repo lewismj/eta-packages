@@ -1,7 +1,7 @@
 # Eta LightGBM 
 
-This package is an independent native sidecar package under
-`packages/ml/native/lightgbm`.
+This package is a native sidecar package in
+[eta-packages](https://github.com/lewismj/eta-packages), under `ml/lightgbm`.
 
 It provides:
 
@@ -154,33 +154,24 @@ Fact-table backed dataset conversion:
 
 ## Build and test
 
-From repo root:
+The package builds against an installed Eta release and its SDK (see the
+[repository README](../../README.md)). From the repository root, to build
+every package:
 
 ```powershell
-cmake -S packages/ml/native/lightgbm -B out/lightgbm-msvc `
-  -DETA_ETAI_EXECUTABLE="C:/Users/lewis/develop/eta/out/msvc-release/eta/tools/interpreter/etai.exe" `
-  -DETA_STDLIB_DIR="C:/Users/lewis/develop/eta/stdlib"
-cmake --build out/lightgbm-msvc --config Release
-ctest --test-dir out/lightgbm-msvc --output-on-failure
+cmake -S . -B build -DCMAKE_PREFIX_PATH=C:/eta -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --target eta_lightgbm
+ctest --test-dir build -C Release -R eta_lightgbm --output-on-failure
 ```
 
-Top-level `eta_all` integration:
-
-- `cmake --build <repo-build-dir> --target eta_all` builds `eta_lightgbm`.
-- It also stages the host sidecar into `libs/<arch>/...` and refreshes the host
-  `sha256` in `eta.toml`.
-
-`ETA_ETAI_EXECUTABLE` should point to a built `etai` binary.
-Depending on your local setup, you may also need to provide Boost paths
-(`Boost_DIR` / `Boost_INCLUDE_DIR`) at configure time.
-
-To stage the host-built sidecar into `libs/<arch>/` and update the host
-`sha256` entry in `eta.toml`:
+or this package on its own:
 
 ```powershell
-cmake `
-  -DPACKAGE_ROOT="C:/Users/lewis/develop/eta/packages/ml/native/lightgbm" `
-  -DSIDECAR_BINARY="C:/Users/lewis/develop/eta/out/lightgbm-msvc/Release/eta_lightgbm.dll" `
-  -DHOST_TARGET_TRIPLE="x86_64-pc-windows-msvc" `
-  -P "C:/Users/lewis/develop/eta/packages/ml/native/lightgbm/cmake/StageLightGBMSidecar.cmake"
+cmake -S ml/lightgbm -B build-eta_lightgbm -DCMAKE_PREFIX_PATH=C:/eta -DCMAKE_BUILD_TYPE=Release
+cmake --build build-eta_lightgbm --config Release
+ctest --test-dir build-eta_lightgbm -C Release --output-on-failure
 ```
+
+`C:/eta` is the Eta install; add Boost's location to `CMAKE_PREFIX_PATH` (or
+use your vcpkg toolchain file) if CMake cannot find it. Each build writes the
+sidecar into `libs/<arch>/` and records its `sha256` in `eta.toml`.

@@ -445,16 +445,27 @@ Host sidecar artifacts are staged under `libs/<arch>/`:
 
 ## Build and test
 
-From the repository root, one local Windows/MSVC build shape is:
+The package builds against an installed Eta release and its SDK (see the
+[repository README](../../README.md)). From the repository root, to build
+every package:
 
 ```powershell
-cmake -S packages/net/native/http -B out/http-msvc `
-  -DETA_CORE_LIBRARY="C:/Users/lewis/develop/eta/out/msvc-release/eta/core/eta_core.lib" `
-  -DETA_ETAI_EXECUTABLE="C:/Users/lewis/develop/eta/out/msvc-release/eta/tools/interpreter/etai.exe" `
-  -DETA_STDLIB_DIR="C:/Users/lewis/develop/eta/stdlib"
-cmake --build out/http-msvc --config Release
-ctest --test-dir out/http-msvc --output-on-failure
+cmake -S . -B build -DCMAKE_PREFIX_PATH=C:/eta -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --target eta_http
+ctest --test-dir build -C Release -R eta_http --output-on-failure
 ```
+
+or this package on its own:
+
+```powershell
+cmake -S net/http -B build-eta_http -DCMAKE_PREFIX_PATH=C:/eta -DCMAKE_BUILD_TYPE=Release
+cmake --build build-eta_http --config Release
+ctest --test-dir build-eta_http -C Release --output-on-failure
+```
+
+`C:/eta` is the Eta install; add Boost's location to `CMAKE_PREFIX_PATH` (or
+use your vcpkg toolchain file) if CMake cannot find it. Each build writes the
+sidecar into `libs/<arch>/` and records its `sha256` in `eta.toml`.
 
 Package-local smoke tests run against the loopback fixture in
 `tests/fixtures/loopback_server.py` and exercise sessions, GET/POST, JSON,

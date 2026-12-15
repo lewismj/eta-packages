@@ -1,10 +1,10 @@
 [package]
 name = "eta-lightgbm"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
 
 [compatibility]
-eta = ">=0.0, <0.8"
+eta = ">=0.4.0, <0.5"
 
 [native]
 kind = "sidecar"
@@ -40,24 +40,29 @@ blocking = [
 [[native.targets]]
 triple = "x86_64-pc-windows-msvc"
 artifact = "libs/amd64/eta_lightgbm.dll"
-sha256 = "6628cd8e5836ac0356489411c4589f74e88b6e5d199e57af8467026a2dac4de2"
+sha256 = "d624bd987ec9396ce300de0b609ce5d723dfa315df4928d6a6420eaf75259e99"
+url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.0/eta_lightgbm-x86_64-pc-windows-msvc.dll"
 
 [[native.targets]]
 triple = "x86_64-unknown-linux-gnu"
 artifact = "libs/amd64/libeta_lightgbm.so"
 sha256 = "6f4be3f0ba4b35242325c939709994627d000123e29c5255a793d77e7c32f78a"
+url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.0/libeta_lightgbm-x86_64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "aarch64-unknown-linux-gnu"
 artifact = "libs/arm64/libeta_lightgbm.so"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.0/libeta_lightgbm-aarch64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "x86_64-apple-darwin"
 artifact = "libs/amd64/libeta_lightgbm.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.0/libeta_lightgbm-x86_64-apple-darwin.dylib"
 
 [[native.targets]]
 triple = "aarch64-apple-darwin"
 artifact = "libs/arm64/libeta_lightgbm.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.0/libeta_lightgbm-aarch64-apple-darwin.dylib"
