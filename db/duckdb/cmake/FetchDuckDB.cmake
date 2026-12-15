@@ -3,6 +3,25 @@ include(FetchContent)
 set(ETA_DUCKDB_UPSTREAM_TAG "v1.5.6" CACHE STRING
     "Pinned DuckDB upstream tag used by the DuckDB sidecar package.")
 
+# DuckDB sets CMAKE_MSVC_RUNTIME_LIBRARY to the static CRT (/MT) for all its
+# targets. eta_duckdb links duckdb_static together with Eta::core, which uses
+# the DLL CRT (/MD), and MSVC cannot mix the two, so every DuckDB target is
+# switched to /MD.
+function(_eta_duckdb_use_dll_crt dir)
+    get_property(_targets DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_target IN LISTS _targets)
+        get_target_property(_type "${_target}" TYPE)
+        if(_type MATCHES "^(STATIC_LIBRARY|OBJECT_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|EXECUTABLE)$")
+            set_property(TARGET "${_target}" PROPERTY
+                MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+        endif()
+    endforeach()
+    get_property(_subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+    foreach(_subdir IN LISTS _subdirs)
+        _eta_duckdb_use_dll_crt("${_subdir}")
+    endforeach()
+endfunction()
+
 function(eta_duckdb_fetch)
     set(BUILD_MAIN_DUCKDB_LIBRARY ON CACHE BOOL
         "Build the main DuckDB library for Eta sidecar linkage."
@@ -64,6 +83,9 @@ function(eta_duckdb_fetch)
             " /FI\"${CMAKE_CURRENT_FUNCTION_LIST_DIR}/DuckDBMSVCCompat.h\"")
     endif()
     FetchContent_MakeAvailable(duckdb_upstream)
+    if(MSVC)
+        _eta_duckdb_use_dll_crt("${duckdb_upstream_SOURCE_DIR}")
+    endif()
     set(CMAKE_CXX_FLAGS "${_eta_duckdb_prev_cxx_flags}")
     # Some CMake/generator combinations still emit parent install scripts that
     # include DuckDB's sub-build install script unconditionally, even when

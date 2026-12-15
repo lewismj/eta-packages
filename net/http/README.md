@@ -321,7 +321,7 @@ the option.
 | Option | Description |
 | --- | --- |
 | `user-agent` | User-Agent header value. |
-| `accept-encoding` | Accepted response encodings; empty string lets libcurl request supported encodings. |
+| `accept-encoding` | Accepted response encodings; empty string lets libcurl request supported encodings. The Windows build has no zlib, so there it supports none (responses come uncompressed); Linux supports gzip and deflate. |
 | `ca-bundle` | Path to a CA bundle file. |
 | `ca-path` | Path to a CA certificate directory. |
 | `client-cert` | Path to client certificate. |

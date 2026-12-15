@@ -35,10 +35,9 @@ set(ETA_DUCKDB_NEEDS_STATIC_DEFINE OFF)
 set(ETA_DUCKDB_NEEDS_RUNTIME_DLL_COPY OFF)
 set(ETA_DUCKDB_STATIC_LOADER_TARGET "")
 
-if(WIN32 AND TARGET duckdb)
-    set(ETA_DUCKDB_LIBRARY_TARGET duckdb)
-    set(ETA_DUCKDB_NEEDS_RUNTIME_DLL_COPY ON)
-elseif(TARGET duckdb_static)
+# Static on every platform: a release ships the sidecar as one file, so it
+# cannot load a separate duckdb.dll.
+if(TARGET duckdb_static)
     set(ETA_DUCKDB_LIBRARY_TARGET duckdb_static)
     set(ETA_DUCKDB_NEEDS_STATIC_DEFINE ON)
 elseif(TARGET duckdb)
@@ -57,21 +56,34 @@ if("${ETA_DUCKDB_LIBRARY_TARGET}" STREQUAL "" OR "${ETA_DUCKDB_INCLUDE_DIR}" STR
 endif()
 
 if(ETA_DUCKDB_NEEDS_STATIC_DEFINE)
-    # duckdb_static intentionally expects a companion extension-loader archive.
-    # Prefer the upstream dummy loader to avoid pulling extension-specific
-    # static symbols into Eta's sidecar linkage.
-    if(TARGET dummy_static_extension_loader)
-        set(ETA_DUCKDB_STATIC_LOADER_TARGET dummy_static_extension_loader)
-    elseif(TARGET DuckDB::dummy_static_extension_loader)
-        set(ETA_DUCKDB_STATIC_LOADER_TARGET DuckDB::dummy_static_extension_loader)
-    elseif(TARGET duckdb_generated_extension_loader)
-        set(ETA_DUCKDB_STATIC_LOADER_TARGET duckdb_generated_extension_loader)
-    elseif(TARGET DuckDB::duckdb_generated_extension_loader)
-        set(ETA_DUCKDB_STATIC_LOADER_TARGET DuckDB::duckdb_generated_extension_loader)
-    else()
-        message(STATUS
-            "DuckDB static target selected without an extension-loader archive target; "
-            "assuming the static package already bundles ExtensionHelper::LoadAllExtensions.")
+    # duckdb_static has no built-in extensions. Link the generated loader and
+    # every built-in extension library, as DuckDB's own static programs do
+    # (link_extension_libraries), so the sidecar has what duckdb.dll had:
+    # core_functions (scalar repeat(), string and date functions, ...) and
+    # parquet.
+    if(NOT TARGET duckdb_generated_extension_loader)
+        message(FATAL_ERROR "DuckDB did not define duckdb_generated_extension_loader.")
+    endif()
+    get_directory_property(_eta_duckdb_extension_names
+        DIRECTORY "${ETA_DUCKDB_SOURCE_DIR}" DEFINITION DUCKDB_EXTENSION_NAMES)
+    set(ETA_DUCKDB_STATIC_LOADER_TARGET duckdb_generated_extension_loader)
+    foreach(_eta_duckdb_extension IN LISTS _eta_duckdb_extension_names)
+        if(TARGET "${_eta_duckdb_extension}_extension")
+            list(APPEND ETA_DUCKDB_STATIC_LOADER_TARGET "${_eta_duckdb_extension}_extension")
+        endif()
+    endforeach()
+    if(NOT "core_functions_extension" IN_LIST ETA_DUCKDB_STATIC_LOADER_TARGET)
+        message(FATAL_ERROR
+            "DuckDB built no core_functions extension (extensions: ${_eta_duckdb_extension_names}).")
+    endif()
+    message(STATUS "eta_duckdb: static DuckDB with ${ETA_DUCKDB_STATIC_LOADER_TARGET}")
+    # The extensions and duckdb_static refer to each other: GNU ld and lld
+    # need them in one group, rescanned. MSVC's linker resolves in any order.
+    if(NOT MSVC)
+        list(JOIN ETA_DUCKDB_STATIC_LOADER_TARGET "," _eta_duckdb_group)
+        set(ETA_DUCKDB_LIBRARY_TARGET
+            "$<LINK_GROUP:RESCAN,${ETA_DUCKDB_LIBRARY_TARGET},${_eta_duckdb_group}>")
+        set(ETA_DUCKDB_STATIC_LOADER_TARGET "")
     endif()
 endif()
 

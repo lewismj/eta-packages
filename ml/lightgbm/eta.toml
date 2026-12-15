@@ -40,7 +40,7 @@ blocking = [
 [[native.targets]]
 triple = "x86_64-pc-windows-msvc"
 artifact = "libs/amd64/eta_lightgbm.dll"
-sha256 = "d624bd987ec9396ce300de0b609ce5d723dfa315df4928d6a6420eaf75259e99"
+sha256 = "25e1426198de216fa26d81393035c68df489d15c4d02c2231cccdb164dfa79ba"
 url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.0/eta_lightgbm-x86_64-pc-windows-msvc.dll"
 
 [[native.targets]]

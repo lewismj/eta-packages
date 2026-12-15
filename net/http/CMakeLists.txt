@@ -52,30 +52,8 @@ block()
     endif()
 endblock()
 
-if(WIN32)
-    find_package(ZLIB QUIET)
-    if(ZLIB_FOUND)
-        set(_eta_http_zlib_lib "")
-        if(DEFINED ZLIB_LIBRARY_RELEASE AND NOT "${ZLIB_LIBRARY_RELEASE}" STREQUAL "")
-            set(_eta_http_zlib_lib "${ZLIB_LIBRARY_RELEASE}")
-        elseif(DEFINED ZLIB_LIBRARY AND NOT "${ZLIB_LIBRARY}" STREQUAL "")
-            set(_eta_http_zlib_lib "${ZLIB_LIBRARY}")
-        endif()
-
-        if(NOT "${_eta_http_zlib_lib}" STREQUAL "")
-            get_filename_component(_eta_http_zlib_libdir "${_eta_http_zlib_lib}" DIRECTORY)
-            get_filename_component(_eta_http_zlib_prefix "${_eta_http_zlib_libdir}" DIRECTORY)
-            foreach(_eta_http_zlib_name IN ITEMS zlib1.dll zlibd1.dll)
-                set(_eta_http_zlib_candidate
-                    "${_eta_http_zlib_prefix}/bin/${_eta_http_zlib_name}")
-                if(EXISTS "${_eta_http_zlib_candidate}")
-                    list(APPEND ETA_HTTP_EXTRA_RUNTIME_DLLS
-                        "${_eta_http_zlib_candidate}")
-                endif()
-            endforeach()
-        endif()
-    endif()
-endif()
+# No zlib1.dll to copy: libcurl is static and, on Windows, built without
+# zlib (cmake/FetchLibcurl.cmake), so the sidecar is a single file.
 
 add_library(eta_http MODULE
     src/eta/http/http_extension.cpp
