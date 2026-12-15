@@ -62,13 +62,13 @@
 
 ## 2) Where this slots in the codebase
 
-The package is a sibling of `eta-http` under `packages/net/native/`.
+The package is a sibling of `eta-http` under `net/`.
 
 | Concern | Path | Action |
 | --- | --- | --- |
-| Package root | `packages/net/native/s3/` | NEW |
-| Package manifest | `packages/net/native/s3/eta.toml` | NEW |
-| Package CMake driver | `packages/net/native/s3/CMakeLists.txt` | NEW |
+| Package root | `net/s3/` | NEW |
+| Package manifest | `net/s3/eta.toml` | NEW |
+| Package CMake driver | `net/s3/CMakeLists.txt` | NEW |
 | libcurl fetch (copy of eta-http's, same pin) | `cmake/FetchLibcurl.cmake` | NEW |
 | Sidecar staging helper | `cmake/StageS3Sidecar.cmake` | NEW |
 | Extension entry and metadata | `src/eta/s3/s3_extension.cpp`, `s3_metadata.h` | NEW |
@@ -83,7 +83,7 @@ The package is a sibling of `eta-http` under `packages/net/native/`.
 | Pre-built artefacts | `libs/{amd64,arm64}/` | NEW |
 | Eta tests | `tests/eta/s3_*.test.eta` + `run_s3_eta_smoke.cmake` | NEW |
 | C++ unit tests | `tests/unit/sigv4_tests.cpp`, `s3_xml_tests.cpp`, `credentials_tests.cpp` | NEW |
-| Package README | `packages/net/native/s3/README.md` | NEW |
+| Package README | `net/s3/README.md` | NEW |
 | Stdlib reference | `docs/stdlib/net-s3.md` | NEW |
 | Stdlib index | `docs/stdlib.md` | EDIT |
 | Cookbook example | `cookbook/data/s3-parquet-duckdb.eta` | NEW |
@@ -544,7 +544,7 @@ release notes. It is not in CI, because CI has no AWS account.
 
 ## 8) Documentation deliverables
 
-1. `packages/net/native/s3/README.md`: in the same shape as
+1. `net/s3/README.md`: in the same shape as
    `eta-http`'s README. It covers the client config table, a
    credentials section (the chain, region rules and how to check
    `s3:client-info`), an object API table, large transfers, presigning,
@@ -680,7 +680,7 @@ check is green.
 
 - [ ] §3.2 records the libcurl decision. U9 enforces pin parity with
       `eta-http`.
-- [ ] `packages/net/native/s3/` matches §2. There are no third-party
+- [ ] `net/s3/` matches §2. There are no third-party
       dependencies beyond libcurl.
 - [ ] Every primitive in §4.3 is registered and declared (U10).
 - [ ] `net.s3` exports every symbol in §6.1.

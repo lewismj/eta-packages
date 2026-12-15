@@ -66,33 +66,33 @@ The package follows the established `eta-lightgbm` pattern exactly.
 
 | Concern                                  | Path                                                                      | Action |
 | ---------------------------------------- | ------------------------------------------------------------------------- | ------ |
-| Package root                             | `packages/numerics/native/highs/`                                         | NEW    |
-| Package manifest                         | `packages/numerics/native/highs/eta.toml`                                 | NEW    |
-| Package CMake driver                     | `packages/numerics/native/highs/CMakeLists.txt`                           | NEW    |
-| Upstream fetch helper                    | `packages/numerics/native/highs/cmake/FetchHiGHS.cmake`                   | NEW    |
-| Sidecar staging helper                   | `packages/numerics/native/highs/cmake/StageHiGHSSidecar.cmake`            | NEW    |
-| Native extension entry                   | `packages/numerics/native/highs/src/eta/highs/highs_extension.cpp`        | NEW    |
-| Native primitive bindings                | `packages/numerics/native/highs/src/eta/highs/highs_primitives.{h,cpp}`   | NEW    |
-| Model wrapper (RAII over `Highs`)        | `packages/numerics/native/highs/src/eta/highs/highs_model.{h,cpp}`        | NEW    |
-| Eta module wrapper                       | `packages/numerics/native/highs/src/optim/highs.eta`                      | NEW    |
-| Pre-built artefacts                      | `packages/numerics/native/highs/libs/{amd64,arm64}/`                      | NEW    |
-| Eta smoke test                           | `packages/numerics/native/highs/tests/eta/highs_smoke.test.eta`           | NEW    |
-| Eta smoke test driver                    | `packages/numerics/native/highs/tests/eta/run_highs_eta_smoke.cmake`      | NEW    |
-| C++ unit tests                           | `packages/numerics/native/highs/tests/unit/highs_model_tests.cpp`         | NEW    |
-| Package README                           | `packages/numerics/native/highs/README.md`                                | NEW    |
+| Package root                             | `numerics/highs/`                                         | NEW    |
+| Package manifest                         | `numerics/highs/eta.toml`                                 | NEW    |
+| Package CMake driver                     | `numerics/highs/CMakeLists.txt`                           | NEW    |
+| Upstream fetch helper                    | `numerics/highs/cmake/FetchHiGHS.cmake`                   | NEW    |
+| Sidecar staging helper                   | `numerics/highs/cmake/StageHiGHSSidecar.cmake`            | NEW    |
+| Native extension entry                   | `numerics/highs/src/eta/highs/highs_extension.cpp`        | NEW    |
+| Native primitive bindings                | `numerics/highs/src/eta/highs/highs_primitives.{h,cpp}`   | NEW    |
+| Model wrapper (RAII over `Highs`)        | `numerics/highs/src/eta/highs/highs_model.{h,cpp}`        | NEW    |
+| Eta module wrapper                       | `numerics/highs/src/optim/highs.eta`                      | NEW    |
+| Pre-built artefacts                      | `numerics/highs/libs/{amd64,arm64}/`                      | NEW    |
+| Eta smoke test                           | `numerics/highs/tests/eta/highs_smoke.test.eta`           | NEW    |
+| Eta smoke test driver                    | `numerics/highs/tests/eta/run_highs_eta_smoke.cmake`      | NEW    |
+| C++ unit tests                           | `numerics/highs/tests/unit/highs_model_tests.cpp`         | NEW    |
+| Package README                           | `numerics/highs/README.md`                                | NEW    |
 | Stdlib reference doc                     | `docs/stdlib/optim-highs.md`                                              | NEW    |
 | Stdlib index                             | `docs/stdlib.md`                                                          | EDIT   |
 | Cookbook entry — LP rewrite              | `cookbook/numerics/portfolio-lp-highs.eta`                                | NEW    |
 | Cookbook entry — MIP                     | `cookbook/numerics/scheduling-mip.eta`                                    | NEW    |
 | Cookbook entry — QP                      | `cookbook/numerics/mean-variance-qp.eta`                                  | NEW    |
 | Cookbook README index                    | `cookbook/numerics/README.md` (if present) or top-level cookbook index    | EDIT   |
-| Top-level package list                   | `packages/README.md` (if present)                                         | EDIT   |
+| Top-level package list                   | `README.md` (package table)                                         | EDIT   |
 | Architecture doc — solvers section       | `docs/architecture.md`                                                    | EDIT (one paragraph) |
 | Build doc — optional packages list       | `docs/build.md`                                                           | EDIT (one bullet) |
 | Release-notes entry                      | `docs/release-notes.md`                                                   | EDIT (one bullet) |
 
-The new top-level group `packages/numerics/` is created by this plan.
-It mirrors `packages/ml/`, and a future `optim.ipopt` /
+The new top-level group `numerics/` is created by this plan.
+It mirrors `ml/`, and a future `optim.ipopt` /
 `optim.scs` would sit alongside as siblings.
 
 ---
@@ -194,7 +194,7 @@ endif()
 
 ### 5.1 File layout
 
-Mirrors `packages/ml/native/lightgbm/src/eta/lightgbm/`:
+Mirrors `ml/lightgbm/src/eta/lightgbm/`:
 
 ```
 src/eta/highs/
@@ -578,7 +578,7 @@ disk / build-time cost (~30 MB source, ~2 min build on
 
 ### M0 — Scaffolding (1 day)
 
-1. Create `packages/numerics/native/highs/` directory, copy the
+1. Create `numerics/highs/` directory, copy the
    `eta-lightgbm` skeleton, rename symbols.
 2. Land `eta.toml` with placeholder SHAs, an empty
    `highs_extension.cpp` returning `ETA_NATIVE_OK`, and a
@@ -685,9 +685,9 @@ loadable sidecar, the Eta smoke tests are green, and
    ~3 MB DLL. Acceptable, but ensure the release bundle
    verification script accommodates the new artefact size.
 7. **Package group naming.** This plan creates
-   `packages/numerics/`. Alternatives considered:
-   `packages/optim/` (more specific) or putting it under
-   `packages/stdlib/` (already exists). `numerics/` matches
+   `numerics/`. Alternatives considered:
+   `optim/` (more specific) or putting it under
+   core's `stdlib/native/` (the stdlib's own sidecars). `numerics/` matches
    the `cookbook/numerics/` directory and leaves room for
    sibling packages (`optim.ipopt`, future statistics).
    Decision: go with `numerics/`; revisit if a second package
@@ -703,7 +703,7 @@ loadable sidecar, the Eta smoke tests are green, and
 
 ## 12) Acceptance checklist
 
-- [ ] `packages/numerics/native/highs/` exists with the file layout
+- [ ] `numerics/highs/` exists with the file layout
       from §2.
 - [ ] `cmake --build` succeeds with both
       `ETA_HIGHS_FETCH_UPSTREAM=ON` and a system HiGHS install.

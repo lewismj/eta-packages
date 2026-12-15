@@ -9,10 +9,17 @@ Pinned to DuckDB `v1.5.6`.
 (import db.duckdb.query)    ; fluent DSL + everything from db.duckdb (superset)
 ```
 
-Installed with Eta, this package needs no dependency entry: any program,
-inside a project or not, can import it. Its sidecar loads the first time a
-DuckDB primitive is called (its `eta.toml` declares them, see Eta's
-packages guide), so programs that never use DuckDB never load it.
+Add it to a project as a git dependency (`eta build` fetches it and its
+prebuilt sidecar):
+
+```toml
+[dependencies]
+eta-duckdb = { git = "https://github.com/lewismj/eta-packages", tag = "duckdb-v0.2.0", subdir = "db/duckdb" }
+```
+
+Its sidecar loads the first time a DuckDB primitive is called (its
+`eta.toml` declares them, see Eta's packages guide), so programs that never
+use DuckDB never load it.
 Where there is no build for the host (macOS and Linux arm64 today), that
 first call raises `runtime.native-unavailable` saying so.
 

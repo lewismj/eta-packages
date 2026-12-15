@@ -55,15 +55,15 @@
 ## 2) Where this slots in the codebase
 
 The package follows the `eta-duckdb` layout exactly, as a sibling under
-`packages/db/native/`.
+`db/`.
 
 | Concern | Path | Action |
 | --- | --- | --- |
-| Package root | `packages/db/native/mongodb/` | NEW |
-| Package manifest | `packages/db/native/mongodb/eta.toml` | NEW |
-| Package CMake driver | `packages/db/native/mongodb/CMakeLists.txt` | NEW |
-| Upstream fetch helper | `packages/db/native/mongodb/cmake/FetchMongoC.cmake` | NEW |
-| Sidecar staging helper | `packages/db/native/mongodb/cmake/StageMongoSidecar.cmake` | NEW |
+| Package root | `db/mongodb/` | NEW |
+| Package manifest | `db/mongodb/eta.toml` | NEW |
+| Package CMake driver | `db/mongodb/CMakeLists.txt` | NEW |
+| Upstream fetch helper | `db/mongodb/cmake/FetchMongoC.cmake` | NEW |
+| Sidecar staging helper | `db/mongodb/cmake/StageMongoSidecar.cmake` | NEW |
 | Extension entry | `src/eta/mongodb/mongodb_extension.cpp` | NEW |
 | Metadata (ids, versions) | `src/eta/mongodb/mongodb_metadata.h` | NEW |
 | Primitive bindings | `src/eta/mongodb/mongodb_primitives.{h,cpp}` | NEW |
@@ -73,7 +73,7 @@ The package follows the `eta-duckdb` layout exactly, as a sibling under
 | Pre-built artefacts | `libs/{amd64,arm64}/` | NEW |
 | Eta tests | `tests/eta/mongodb_*.test.eta` + `run_mongodb_eta_smoke.cmake` | NEW |
 | C++ unit tests | `tests/unit/mongodb_bson_tests.cpp`, `mongodb_registry_tests.cpp` | NEW |
-| Package README | `packages/db/native/mongodb/README.md` | NEW |
+| Package README | `db/mongodb/README.md` | NEW |
 | Stdlib reference | `docs/stdlib/db-mongodb.md` | NEW |
 | Stdlib index | `docs/stdlib.md` | EDIT |
 | Cookbook example | `cookbook/db/mongodb-trades.eta` | NEW |
@@ -557,7 +557,7 @@ starts the direct BSON → Eta builder.
 
 ## 8) Documentation deliverables
 
-1. `packages/db/native/mongodb/README.md`, in the same shape as the
+1. `db/mongodb/README.md`, in the same shape as the
    DuckDB README: a table of opening, CRUD, cursors, types and errors.
 2. `docs/stdlib/db-mongodb.md`, the reference. It covers §6.3 value
    mapping and §6.4 key order prominently, because those are the parts
@@ -572,7 +572,7 @@ starts the direct BSON → Eta builder.
 
 ## 9) Build and packaging touchpoints
 
-1. `packages/db/native/mongodb/CMakeLists.txt`: copy it from
+1. `db/mongodb/CMakeLists.txt`: copy it from
    `eta-duckdb` (eta_core import, `MODULE` library,
    `ETA_NATIVE_EXPORT_SYMBOLS`, unit-test target), swap the upstream
    for §3.3, and stage into `libs/<arch>/`.
@@ -692,7 +692,7 @@ The bundle check is green.
 
 - [ ] §3.2 records the pinned driver version, its release date and the
       recent cadence.
-- [ ] `packages/db/native/mongodb/` matches §2.
+- [ ] `db/mongodb/` matches §2.
 - [ ] Every primitive in §5.3 is registered and declared (U6).
 - [ ] `db.mongodb` exports every symbol in §6.1.
 - [ ] U1–U6 pass with no server.
