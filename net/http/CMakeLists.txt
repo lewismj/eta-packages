@@ -80,6 +80,9 @@ set_target_properties(eta_http PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY_DEBUG    "${CMAKE_CURRENT_SOURCE_DIR}/libs/${_ETA_HTTP_ARCH_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG    "${CMAKE_CURRENT_SOURCE_DIR}/libs/${_ETA_HTTP_ARCH_DIR}"
 )
+# No library search path: the default one names folders of the build machine
+# (the Eta SDK's lib/), where Linux would look for OpenSSL before the system's.
+set_target_properties(eta_http PROPERTIES SKIP_BUILD_RPATH ON)
 target_compile_definitions(eta_http PRIVATE
     ETA_NATIVE_EXPORT_SYMBOLS=1
     NOMINMAX=1
