@@ -27,11 +27,11 @@ Add it to your project's `eta.toml`, by tag and folder:
 
 ```toml
 [dependencies]
-eta-duckdb = { git = "https://github.com/lewismj/eta-packages", tag = "duckdb-v0.2.0", subdir = "db/duckdb" }
-eta-http   = { git = "https://github.com/lewismj/eta-packages", tag = "http-v0.2.0",   subdir = "net/http" }
+eta-duckdb = { git = "https://github.com/lewismj/eta-packages", tag = "duckdb-v0.2.1", subdir = "db/duckdb" }
+eta-http   = { git = "https://github.com/lewismj/eta-packages", tag = "http-v0.2.1",   subdir = "net/http" }
 ```
 
-or `eta add eta-duckdb --git https://github.com/lewismj/eta-packages --tag duckdb-v0.2.0 --subdir db/duckdb`.
+or `eta add eta-duckdb --git https://github.com/lewismj/eta-packages --tag duckdb-v0.2.1 --subdir db/duckdb`.
 
 `eta build` resolves the tag to a commit and pins it in `eta.lock`, clones the
 repository once (packages from it share the clone), downloads each package's
@@ -44,7 +44,7 @@ A package without a build for your platform fails with, for example,
 
 ## Versions
 
-Tags are `<package>-v<version>`, e.g. `duckdb-v0.2.0`; each package is
+Tags are `<package>-v<version>`, e.g. `duckdb-v0.2.1`; each package is
 released on its own.
 
 A sidecar links Eta's runtime and uses its internal headers, so it runs only
@@ -103,7 +103,7 @@ scripts/release-package.sh  duckdb 0.2.0 /opt/eta             # Linux / WSL
 On each platform, this sets the version in `eta.toml` (and in every target
 `url`), builds and tests the package, records the sidecar's sha256, and copies
 the sidecar to `dist/` under the name its `url` gives. Then commit
-`eta.toml`, tag `duckdb-v0.2.0`, push the tag, and upload `dist/` to that
+`eta.toml`, tag `duckdb-v0.2.1`, push the tag, and upload `dist/` to that
 tag's GitHub release. The sidecar does not depend on `eta.toml`, so tagging
 the commit that records its sha256 is safe.
 

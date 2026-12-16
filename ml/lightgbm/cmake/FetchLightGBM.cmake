@@ -1,4 +1,5 @@
 include(FetchContent)
+include("${CMAKE_CURRENT_LIST_DIR}/FetchOpenMP.cmake")
 
 set(ETA_LIGHTGBM_UPSTREAM_TAG "v4.6.0" CACHE STRING
     "Pinned LightGBM upstream tag used by the LightGBM sidecar scaffold.")
@@ -11,6 +12,9 @@ function(eta_lightgbm_fetch)
 
     # LightGBM's threads come from OpenMP. Every supported toolchain has it
     # except Apple Clang, which needs libomp installed (brew install libomp).
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        eta_lightgbm_fetch_openmp()
+    endif()
     find_package(OpenMP QUIET)
     if(OpenMP_C_FOUND AND OpenMP_CXX_FOUND)
         set(USE_OPENMP ON CACHE BOOL "Enable OpenMP" FORCE)

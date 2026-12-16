@@ -77,6 +77,12 @@ target_link_libraries(eta_lightgbm PRIVATE
     ${ETA_LIGHTGBM_LIBRARY_TARGET}
     ${ETA_LIGHTGBM_CORE_TARGET}
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    # Keep the static OpenMP runtime's symbols to this library. Eta loads
+    # another OpenMP runtime (libtorch's libgomp), and omp_get_thread_num and
+    # the rest would otherwise resolve to that one.
+    target_link_options(eta_lightgbm PRIVATE -Wl,--exclude-libs,libomp.a)
+endif()
 
 # The host's target triple, as eta.toml's [[native.targets]] name it.
 if(WIN32)

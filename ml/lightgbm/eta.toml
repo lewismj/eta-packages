@@ -1,6 +1,6 @@
 [package]
 name = "eta-lightgbm"
-version = "0.2.0"
+version = "0.2.1"
 license = "MIT"
 
 [compatibility]
@@ -41,28 +41,28 @@ blocking = [
 triple = "x86_64-pc-windows-msvc"
 artifact = "libs/amd64/eta_lightgbm.dll"
 sha256 = "25e1426198de216fa26d81393035c68df489d15c4d02c2231cccdb164dfa79ba"
-url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.0/eta_lightgbm-x86_64-pc-windows-msvc.dll"
+url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.1/eta_lightgbm-x86_64-pc-windows-msvc.dll"
 
 [[native.targets]]
 triple = "x86_64-unknown-linux-gnu"
 artifact = "libs/amd64/libeta_lightgbm.so"
-sha256 = "6f4be3f0ba4b35242325c939709994627d000123e29c5255a793d77e7c32f78a"
-url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.0/libeta_lightgbm-x86_64-unknown-linux-gnu.so"
+sha256 = "d0bfb8323ea641893dfc0e37cd90543d9f74bad8d04e7c3f25d24197b575b6c4"
+url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.1/libeta_lightgbm-x86_64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "aarch64-unknown-linux-gnu"
 artifact = "libs/arm64/libeta_lightgbm.so"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.0/libeta_lightgbm-aarch64-unknown-linux-gnu.so"
+url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.1/libeta_lightgbm-aarch64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "x86_64-apple-darwin"
 artifact = "libs/amd64/libeta_lightgbm.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.0/libeta_lightgbm-x86_64-apple-darwin.dylib"
+url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.1/libeta_lightgbm-x86_64-apple-darwin.dylib"
 
 [[native.targets]]
 triple = "aarch64-apple-darwin"
 artifact = "libs/arm64/libeta_lightgbm.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.0/libeta_lightgbm-aarch64-apple-darwin.dylib"
+url = "https://github.com/lewismj/eta-packages/releases/download/lightgbm-v0.2.1/libeta_lightgbm-aarch64-apple-darwin.dylib"

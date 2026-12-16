@@ -1,14 +1,25 @@
 # MongoDB Native Sidecar Plan
 
-[Back to README](../../README.md) ·
-[Stdlib Reference](../stdlib.md) ·
-[Architecture](../architecture.md) ·
-[Packaging](../packaging.md)
+[Back to README](../../README.md)
 
-> **Status.** Proposed implementation plan for a MongoDB client for
-> Eta, shipped as the native sidecar package `eta-mongodb`. It exposes
-> the module `db.mongodb`. An implementer should be able to carry out
-> this plan end to end without any other planning document.
+> **Status.** Proposed; nothing is built yet. Updated 2026-12-15 for the
+> separate `eta-packages` repository and the Eta 0.4 SDK. This plan covers
+> a MongoDB client for Eta, shipped as the native sidecar package
+> `eta-mongodb` with the module `db.mongodb`. An implementer should be able
+> to carry it out end to end without any other planning document.
+>
+> **Main design decision.** Documents cross between Eta and the sidecar as
+> Eta values, converted directly to and from BSON in C++. An earlier
+> version of this plan passed them as JSON text. §5.2 says why that was
+> dropped.
+>
+> **Releases.** 0.1.0 is connect, CRUD, cursors, aggregation, indexes and
+> raw commands. 0.2.0 adds bulk writes, transactions, cancellation and
+> `find-columns` (§10).
+>
+> **Known problems.** §11 gives each one its cause, the chosen solution and
+> where it lands. Three of them are best fixed in Eta itself. 0.1.0 does not
+> wait for those fixes.
 
 ---
 
@@ -17,25 +28,27 @@
 ### Goals
 
 1. Give Eta programs a MongoDB client as `(import db.mongodb)`. It
-   covers connecting, CRUD, queries with cursors, aggregation, indexes,
-   bulk writes, raw commands and (M3) multi-document transactions.
+   covers connecting, CRUD, queries with cursors, aggregation, indexes
+   and raw commands (0.1.0), then bulk writes and multi-document
+   transactions (0.2.0).
 2. Ship it as a **sidecar native package**, like `eta-duckdb` and
-   `eta-http`. The core interpreter must build and run without the
-   MongoDB driver.
+   `eta-http`. It needs no change to Eta, though it benefits from the Eta
+   fixes proposed in §11.2.
 3. Load lazily. The manifest declares its primitives, so a program
-   that never calls MongoDB never loads the sidecar or its driver DLLs.
+   that never calls MongoDB never loads the sidecar.
 4. Represent documents the way `std.json` already does: objects as
    hash maps, arrays as vectors and strings as strings. A program that
    reads JSON over `net.http` and a program that reads MongoDB see the
    same shapes.
-5. Keep BSON types that JSON cannot express (ObjectId, Date, Int64,
+5. Keep BSON types that have no Eta equivalent (ObjectId, Date,
    Decimal128, Binary, Timestamp, Regex) **lossless** across a round
-   trip, as small tagged Eta values.
+   trip, as small tagged values. Doubles stay doubles and integers stay
+   integers. Integer width is kept when a read asks for it (§6.3).
 6. Make handles safe to use from actors. A client handle can be passed
    to any actor VM in the process and used there concurrently.
-7. Provide a column-shaped read, `mongo:find-columns`, for analysis
-   work. It returns the same shape as `duckdb:query-columns`, so the
-   results feed `std.stats`, `std.linalg` and `std.chart` directly.
+7. Provide a column-shaped read, `mongo:find-columns` (0.2.0), for
+   analysis work. It returns the same shape as `duckdb:query-columns`, so
+   the results feed `std.stats`, `std.linalg` and `std.chart` directly.
 
 ### Non-goals (v1)
 
@@ -43,23 +56,23 @@
    Both need `libmongocrypt` and a key-management setup.
 2. **No** GridFS. Large binary blobs belong in object storage; see
    `s3_sidecar_plan.md`.
-3. **No** change streams in v1. They are listed in M5.
+3. **No** change streams in v1. They are listed in M4.
 4. **No** ODM or schema layer. Documents are plain data.
 5. **No** Kerberos/GSSAPI or LDAP (PLAIN) authentication in v1.
    SCRAM-SHA-256, SCRAM-SHA-1 and X.509 cover Atlas and self-hosted
-   deployments. AWS IAM authentication (`MONGODB-AWS`) is in M5.
+   deployments. AWS IAM authentication (`MONGODB-AWS`) is in M4.
 6. **No** auto-import from the prelude.
 
 ---
 
 ## 2) Where this slots in the codebase
 
-The package follows the `eta-duckdb` layout exactly, as a sibling under
-`db/`.
+The package follows the `eta-duckdb` layout, as a sibling under `db/`.
+Paths starting `src/`, `tests/`, `examples/` or `libs/` are inside
+`db/mongodb/`.
 
 | Concern | Path | Action |
 | --- | --- | --- |
-| Package root | `db/mongodb/` | NEW |
 | Package manifest | `db/mongodb/eta.toml` | NEW |
 | Package CMake driver | `db/mongodb/CMakeLists.txt` | NEW |
 | Upstream fetch helper | `db/mongodb/cmake/FetchMongoC.cmake` | NEW |
@@ -67,21 +80,24 @@ The package follows the `eta-duckdb` layout exactly, as a sibling under
 | Extension entry | `src/eta/mongodb/mongodb_extension.cpp` | NEW |
 | Metadata (ids, versions) | `src/eta/mongodb/mongodb_metadata.h` | NEW |
 | Primitive bindings | `src/eta/mongodb/mongodb_primitives.{h,cpp}` | NEW |
-| Client/cursor/session registry | `src/eta/mongodb/mongodb_registry.{h,cpp}` | NEW |
-| BSON ⇄ extended JSON helpers | `src/eta/mongodb/mongodb_bson.{h,cpp}` | NEW |
+| Client/cursor registry (sessions in 0.2.0) | `src/eta/mongodb/mongodb_registry.{h,cpp}` | NEW |
+| BSON ⇄ Eta value codec | `src/eta/mongodb/mongodb_bson.{h,cpp}` | NEW |
 | Eta module | `src/db/mongodb.eta` | NEW |
-| Pre-built artefacts | `libs/{amd64,arm64}/` | NEW |
+| Built sidecars (not committed) | `libs/{amd64,arm64}/` | BUILD OUTPUT |
 | Eta tests | `tests/eta/mongodb_*.test.eta` + `run_mongodb_eta_smoke.cmake` | NEW |
 | C++ unit tests | `tests/unit/mongodb_bson_tests.cpp`, `mongodb_registry_tests.cpp` | NEW |
+| Example | `examples/mongodb-trades.eta` | NEW |
 | Package README | `db/mongodb/README.md` | NEW |
-| Stdlib reference | `docs/stdlib/db-mongodb.md` | NEW |
-| Stdlib index | `docs/stdlib.md` | EDIT |
-| Cookbook example | `cookbook/db/mongodb-trades.eta` | NEW |
-| Build doc | `docs/build.md` | EDIT (one bullet) |
-| Release notes | `docs/release-notes.md` | EDIT (one bullet) |
+| Reference | `docs/mongodb.md` | NEW |
+| Top-level build | `CMakeLists.txt`: `ETA_PACKAGES_MONGODB` option | EDIT |
+| Release script | `scripts/release-package.cmake`: `mongodb` → `db/mongodb` | EDIT |
+| CI | `.github/workflows/ci.yml`: MongoDB container | EDIT |
+| Repository README | package table, build options, layout | EDIT |
 
-The top-level `CMakeLists.txt` does not change. Native packages build
-from their own `CMakeLists.txt`, as `eta-duckdb` does.
+This package changes nothing in the Eta repository; the fixes in §11.2 are
+separate work there. The package builds against the
+installed Eta SDK, through `find_package(Eta)` and
+`cmake/EtaVersion.cmake`, as the other packages do.
 
 ---
 
@@ -91,30 +107,27 @@ from their own `CMakeLists.txt`, as `eta-duckdb` does.
 
 | Option | Verdict |
 | --- | --- |
-| **mongo-c-driver** (`libmongoc` + `libbson`), Apache-2.0 | **Chosen.** This is MongoDB's official driver and is maintained by MongoDB Inc. Its plain C ABI avoids C++ ABI coupling between MSVC, libstdc++ and libc++. `libbson` converts BSON to and from extended JSON, which §5.4 relies on. It uses native TLS on every platform (§3.3). |
+| **mongo-c-driver** (`libmongoc` + `libbson`), Apache-2.0 | **Chosen.** This is MongoDB's official driver and is maintained by MongoDB Inc. Its plain C ABI avoids C++ ABI coupling between MSVC, libstdc++ and libc++. `libbson` provides the BSON iterators and append functions the codec (§5.2) is written on. It uses native TLS on every platform (§3.3). |
 | mongo-cxx-driver | Rejected. It is a C++ layer *on top of* the C driver, which means more ABI surface and nothing we need. |
 | Speaking the wire protocol ourselves (OP_MSG over nng/sockets) | Rejected. SCRAM, TLS, server discovery and monitoring (SDAM), retryable writes and sessions are a large surface that we would then have to keep correct. |
 
-### 3.2 Pin and release cadence (verify in M0)
+### 3.2 Pin and release cadence
 
-Per the project's dependency-vetting rule, M0 starts by recording the
-current release, its date and the recent cadence from
-`https://github.com/mongodb/mongo-c-driver/releases`. Public listings
-consulted while writing this plan disagree about the exact latest 2.x
-patch version, so **do not copy a version number from this document**.
-Read it from the releases page.
+Checked on 2026-12-15 against
+`https://github.com/mongodb/mongo-c-driver/releases`:
 
 | Setting | Value |
 | --- | --- |
-| `ETA_MONGOC_VERSION` | Latest stable **2.x** at M0 (record the date here) |
-| `ETA_MONGOC_GIT_TAG` | The matching tag |
+| `ETA_MONGOC_VERSION` | `2.6.1`, released 2026-12-09 |
+| `ETA_MONGOC_GIT_TAG` | `2.6.1` |
 | Source | `https://github.com/mongodb/mongo-c-driver.git` |
-| License | Apache-2.0 (compatible with the MIT distribution, and needs the NOTICE carried in the bundle) |
+| License | Apache-2.0. Releases must carry its `COPYING` and `THIRD_PARTY_NOTICES`. |
 
-Expectation to confirm: the driver ships frequent patch releases on
-the 2.x line, including security fixes. That suits the project. A
-CVE in the driver means a sidecar rebuild with a new pin, and the M4
-release checklist (§9) includes that step.
+The 2.x line had five releases between 2026-11-03 and 2026-12-09 (2.5.8
+to 2.6.1), so it is actively maintained. A CVE in the driver means a
+sidecar rebuild with a new pin, and the release checklist (§9) includes
+that step. If 2.6.1 is no longer current when M0 starts, use the latest
+2.x and update this table.
 
 ### 3.3 Build configuration (`FetchMongoC.cmake`)
 
@@ -127,16 +140,22 @@ set(ENABLE_MAN_PAGES           OFF CACHE BOOL   "" FORCE)
 set(ENABLE_HTML_DOCS           OFF CACHE BOOL   "" FORCE)
 set(ENABLE_UNINSTALL           OFF CACHE BOOL   "" FORCE)
 set(ENABLE_STATIC              ON  CACHE STRING "" FORCE)  # link into eta_mongodb
-set(ENABLE_SHARED              OFF CACHE STRING "" FORCE)
+set(ENABLE_SHARED              OFF CACHE BOOL   "" FORCE)
 set(ENABLE_SASL                OFF CACHE STRING "" FORCE)  # no Kerberos in v1
 set(ENABLE_CLIENT_SIDE_ENCRYPTION OFF CACHE STRING "" FORCE)
+set(ENABLE_MONGODB_AWS_AUTH    OFF CACHE STRING "" FORCE)  # M4
 set(ENABLE_SNAPPY              OFF CACHE STRING "" FORCE)
 set(ENABLE_ZSTD                OFF CACHE STRING "" FORCE)
+set(ENABLE_ZLIB                OFF CACHE STRING "" FORCE)
+set(USE_BUNDLED_UTF8PROC       ON  CACHE BOOL   "" FORCE)  # SCRAM-SHA-256, non-ASCII passwords
+if(NOT WIN32)
+  set(ENABLE_PIC ON CACHE BOOL "" FORCE)                   # static, inside a shared library
+endif()
 set(ENABLE_SRV                 ON  CACHE STRING "" FORCE)  # mongodb+srv:// (Atlas)
 if(WIN32)
   set(ENABLE_SSL WINDOWS CACHE STRING "" FORCE)            # SChannel
 elseif(APPLE)
-  set(ENABLE_SSL DARWIN  CACHE STRING "" FORCE)            # Secure Transport
+  set(ENABLE_SSL DARWIN  CACHE STRING "" FORCE)            # until the first macOS release (§11.1)
 else()
   set(ENABLE_SSL OPENSSL CACHE STRING "" FORCE)
 endif()
@@ -150,20 +169,18 @@ FetchContent_Declare(mongo_c_driver
 FetchContent_MakeAvailable(mongo_c_driver)
 ```
 
-The driver is linked **statically** into `eta_mongodb.{dll,so,dylib}`,
-so the sidecar ships as one file. `eta-http` does the same with
-libcurl. The package also supports a system install through
-`find_package(mongoc <major> CONFIG)` when `ETA_MONGODB_FETCH_UPSTREAM`
-is OFF, using the same switch pattern as the HiGHS plan.
+The sidecar links `mongoc::static`, so a release ships it as one file, as
+`eta-http` does with libcurl. The driver is always built from the pinned
+sources, as DuckDB is, so every build has the same driver.
 
-M0 checks the following, and records the result in §11:
+The option names above were read from the 2.6.1 sources. SASLprep uses
+`utf8proc`, bundled with the driver, so ICU is not needed. Nothing has
+been built yet. M0 still has to confirm:
 
-1. The exact option names for the pinned tag. Upstream renamed several
-   options during the 1.x to 2.x transition.
-2. Whether SCRAM-SHA-256 SASLprep still needs ICU. The expectation is
-   that it does not, and ICU must stay out of the bundle.
-3. That `mongodb+srv://` resolves through the platform DNS API on
-   every target, with no extra dependency.
+1. The driver configures and builds through `FetchContent`, from a shallow
+   clone, with MSVC and GCC.
+2. `mongodb+srv://` links and resolves through the platform DNS library
+   on Windows and Linux, with no extra dependency to ship.
 
 ---
 
@@ -172,33 +189,68 @@ M0 checks the following, and records the result in §11:
 1. **One `mongoc_client_pool_t` per `mongo:connect`.** The pool is
    thread-safe. Each primitive call pops a `mongoc_client_t`, runs
    the operation and pushes the client back. Clients are not
-   thread-safe, but because no client is held between calls this does
-   not matter.
+   thread-safe, so one is never used by two calls at once.
 2. **Handles are numeric ids** in a process-wide registry guarded by
    a mutex, as `eta-duckdb` does. Numbers can be sent between actors,
    so a supervisor can open one pool and hand it to a worker pool
    (`std.actor`, `pool:*`). Ids are never reused within a process, so
-   a stale id fails cleanly with `mongo:closed`.
-3. **Cursors and sessions** have their own registries. A cursor holds
-   its client (popped from the pool) until the cursor is exhausted or
-   closed. Holding a client this way is required, because getMore must
-   go to the same server. The pool's `maxPoolSize` bounds how many
-   cursors can be open at once. A cursor belongs to the thread that
-   opened it. Using it from another actor raises `mongo:wrong-thread`
-   rather than corrupting state.
-4. **Finalisation.** `mongo:close!` is explicit. Cursors that are
-   still open when their client is closed are killed and freed. At
-   process exit the registry destroys every pool (in an `atexit` in the
-   sidecar) and then calls `mongoc_cleanup()`.
-5. **Entrypoint is per-runtime.** The SDK calls the entrypoint once
+   a stale id fails cleanly with `mongo:closed`. The registry mutex is
+   held only to look an id up, never across a network call.
+3. **Cursors** (and in 0.2.0, sessions) have their own registries. A
+   cursor holds its client (popped from the pool) until the cursor is
+   exhausted or closed, because getMore must go to the same server.
+4. **A cursor belongs to the Eta runtime that opened it, not to a
+   thread.** Eta's default actor scheduler is a thread pool, so an OS
+   thread does not identify an actor. Each runtime that binds the sidecar
+   gets a unique serial number, stored in its bound primitives, and a
+   cursor records its owner's number. Use from another actor raises
+   `mongo:wrong-actor`. Do not compare heap pointers: an address can be
+   reused after an actor exits. Sessions follow the same rule.
+5. **Pool exhaustion must not hang.** `maxPoolSize` bounds how many
+   cursors can be open at once, and by default a pop waits forever for a
+   free client: one actor holding that many open cursors would deadlock on
+   its next call. The registry therefore counts the clients in use itself.
+   It waits up to `waitQueueTimeoutMS` (30 s if the URI does not set it) and
+   then raises `mongo:pool-exhausted`. The driver's own pool is created one
+   larger than the user's `maxPoolSize`. The spare client is reserved for
+   cancelling (item 9), which must work when every other client is busy.
+6. **Closing.** `mongo:close!` marks the id closed and closes the client's
+   cursors. Calls already running in other actors hold a reference to the
+   pool (or cursor), and the last one to finish destroys it. At process
+   exit the sidecar does **not** destroy pools or call `mongoc_cleanup()`:
+   joining the driver's monitoring threads while a DLL is unloading can
+   hang on Windows. The operating system reclaims everything.
+7. **Entrypoint is per-runtime.** The SDK calls the entrypoint once
    for each runtime (main VM and every actor VM). `mongoc_init()` runs
-   once per process behind a `std::once_flag`. Registration is
-   idempotent per runtime context, as described in `sdk.h`.
-6. **Blocking.** Calls block the calling VM, as DuckDB calls do. For
-   concurrency, use actors. Every operation honours the timeouts in the
-   URI and options (`serverSelectionTimeoutMS`, `socketTimeoutMS`,
-   `maxTimeMS`), so a call never blocks forever. Cancelling through
-   `pool:cancel!` is an open question (§11.4).
+   once per process behind a `std::once_flag`. Registration copies
+   `eta-duckdb`'s `bind_to` pattern, including its
+   `copies_callables_on_register` handling, so each call allocates on
+   the heap of the runtime that made it.
+8. **Blocking.** Calls block the calling actor, as DuckDB calls do. The
+   scheduler hands a stalled thread's place to a new one, so other actors
+   keep running. Every operation honours the timeouts in the URI and
+   options (`serverSelectionTimeoutMS`, `socketTimeoutMS`, `maxTimeMS`).
+   These are the upper bound on any wait.
+9. **Cancelling (0.2.0).** `(mongo:cancel-token client)` returns a numeric
+   token, which can be sent between actors. Any operation accepts it as the
+   option `'(cancel . token)`, and any actor can call
+   `(mongo:cancel! token)`.
+   - An operation with a token runs in a server session, its own or the one
+     it was given, and the token records that session's id.
+   - `mongo:cancel!` marks the token and sends `killSessions` for that
+     session, on the spare client, to each data-bearing server the client
+     knows. It repeats this until the operation returns or 5 s pass, in case
+     the request overtakes the operation.
+   - The waiting call then fails on the server. Because the token is marked,
+     the error is reported as `mongo:cancelled`. An operation that had
+     already succeeded still returns its result.
+   - A cancelled token stays cancelled: later operations that use it fail at
+     once. Tokens are freed when the client closes.
+   - Limits: a user can kill their own sessions without extra privileges,
+     but Atlas Free and Flex clusters do not support `killSessions`. There,
+     and when the server cannot be reached, the timeouts in item 8 apply.
+     Cancelling a write does not undo what it has already changed, unless it
+     runs in a transaction.
 
 ---
 
@@ -210,11 +262,11 @@ M0 checks the following, and records the result in §11:
 [package]
 name = "eta-mongodb"
 version = "0.1.0"
-license = "MIT"
+license = "Apache-2.0"
 description = "MongoDB client for Eta (db.mongodb), backed by the MongoDB C driver."
 
 [compatibility]
-eta = ">=0.3, <0.8"
+eta = ">=0.4.0, <0.5"
 
 [native]
 kind = "sidecar"
@@ -222,7 +274,7 @@ abi = "eta-native-v1"
 id = "eta.mongodb.sidecar"
 entry = "eta_register_mongodb_extension_v1"
 # Declared primitives make the sidecar load on first call. Must match
-# what the library registers (checked by a unit test, §7.1 U6).
+# what the library registers (checked by a unit test, §7.1 U7).
 primitives = [
   "%mongo-version/0",
   "%mongo-connect/2",
@@ -240,102 +292,135 @@ primitives = [
   "%mongo-delete/5",
   "%mongo-count/5",
   "%mongo-distinct/6",
-  "%mongo-bulk-write/5",
   "%mongo-index-create/5",
   "%mongo-index-drop/4",
   "%mongo-collection-drop/3",
-  "%mongo-session-start/2",
-  "%mongo-session-end!/1",
-  "%mongo-txn-start!/2",
-  "%mongo-txn-commit!/1",
-  "%mongo-txn-abort!/1",
   "%mongo-last-error/1",
+  "%mongo-oid-parse/1",
+  "%mongo-oid->string/1",
+  "%mongo-decimal-parse/1",
+  "%mongo-decimal->string/1",
 ]
+# 0.2.0 adds: %mongo-bulk-write/5, %mongo-session-start/2,
+# %mongo-session-end!/1, %mongo-txn-start!/2, %mongo-txn-commit!/1,
+# %mongo-txn-abort!/1, %mongo-cancel-token/1, %mongo-cancel!/1.
 
 [[native.targets]]
 triple = "x86_64-pc-windows-msvc"
 artifact = "libs/amd64/eta_mongodb.dll"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.1.0/eta_mongodb-x86_64-pc-windows-msvc.dll"
 
 [[native.targets]]
 triple = "x86_64-unknown-linux-gnu"
 artifact = "libs/amd64/libeta_mongodb.so"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.1.0/libeta_mongodb-x86_64-unknown-linux-gnu.so"
 
 # aarch64-linux, x86_64/aarch64-darwin: as eta-duckdb, placeholder
-# SHAs until a runner builds them.
+# SHAs until those platforms are built.
 ```
 
-### 5.2 Wire format between Eta and the sidecar
+### 5.2 Passing documents between Eta and the sidecar
 
-Documents cross the boundary as **relaxed extended JSON (EJSON v2)
-strings**:
+Documents cross the boundary as **Eta values**. `mongodb_bson` converts
+them directly, with no text in between:
 
-- **Eta → sidecar.** The `db.mongodb` wrapper encodes filters,
-  updates, documents, pipelines and options as JSON text (§6.3). The
-  sidecar parses that text with `bson_init_from_json`, which accepts
-  extended JSON, so `{"$oid": "…"}`, `{"$date": …}` and
-  `{"$numberLong": "…"}` become real BSON types.
-- **Sidecar → Eta.** The sidecar writes each result document with
-  `bson_as_relaxed_extended_json`. The wrapper then decodes it with
-  `json:read-string` (`'keep-integers-exact? #t`) and replaces the
-  remaining `$`-wrappers with tagged values.
+- **Eta → BSON.** Walks hash maps, alists, vectors, lists, scalars and
+  tagged values (§6.3) and appends to a `bson_t`.
+- **BSON → Eta.** Walks a `bson_iter_t` and builds hash maps (or alists in
+  `ordered` mode), vectors, scalars and tagged values with the SDK's
+  factory functions (`eta/runtime/factory.h`, `hash_table_ops.h`).
 
-Why JSON text rather than building Eta values in C++:
+**Why not JSON text.** The earlier version of this plan encoded with
+`std.json` and parsed with libbson. Tests on Eta 0.4.1 ruled it out:
 
-1. libbson already provides both directions, and both are lossless in
-   EJSON. We write no BSON walker in v1.
-2. The sidecar needs only the existing `make_eta_string` and
-   `make_eta_fixnum` helpers (`duckdb_value_helpers.h`). It needs no
-   new value-construction API for hash maps or vectors.
-3. It reuses `std.json`'s tested decoder and its object/array
-   conventions.
+| Test | Result | Consequence |
+| --- | --- | --- |
+| `(json:write-string 2.0)` | `2` | A double would be stored as an integer, with no error |
+| Read `{"z":1,"a":2}`, write it back | `a` before `z` | Key order is lost, so `ordered` reads would need a `std.json` change |
+| int64 maximum through `json:read-string` and back | exact | No problem here |
 
-To keep FFI crossings low, `%mongo-cursor-next` returns a **whole
-batch** as one JSON array string (`[doc, doc, …]`), up to `n`
-documents, or `#f` when the cursor is exhausted. M4 measures the cost
-(§7.3 P1). If decoding dominates, M5 adds a direct BSON → Eta builder
-for the hot path and leaves the public API unchanged.
+The direct codec fixes both without touching `std.json`. It is also
+expected to be faster, since nothing is formatted or parsed as text. It
+costs an estimated 300–500 lines of C++.
+
+Rules for the codec:
+
+1. **Root everything while building, by construction.** Any heap allocation
+   can trigger a collection, and a half-built hash map or vector held only
+   in C++ is not visible to the collector. The codec allocates only through
+   one small class, `ValueBuilder`, which owns a
+   `heap.make_external_root_frame()` and roots every value it returns,
+   strings included. `mongodb_bson.cpp` never calls the factory functions
+   directly, and a CTest check searches the file to enforce that. The roots
+   are released after each document is added to the rooted batch, so a large
+   batch does not build up a large root list.
+2. **Limit nesting.** Reject values nested deeper than 100 levels, the
+   server's own limit. This also stops a cyclic Eta value from recursing
+   forever; list walks need their own cycle check.
+3. **Encode before any I/O.** Every argument is converted to BSON before a
+   client is popped. A bad value therefore never leaves a half-finished
+   operation, and no Eta value is used during a network call.
+4. **Name the path in errors**, for example
+   `mongo:insert: mongo:invalid-value: fills[3].px: cannot store a procedure`.
+5. **Strings must be valid UTF-8**, which the codec checks with
+   `bson_utf8_validate`. Keys containing a NUL byte are rejected.
+
+`%mongo-cursor-next` returns a **whole batch** as a vector of up to `n`
+documents, to keep the number of calls into the sidecar low.
 
 ### 5.3 Primitive surface
 
-`client`, `cursor` and `session` are fixnum ids. `db` and `coll` are
-strings. `*-json` arguments are EJSON text, with `""` meaning "none".
-All results are strings, fixnums, booleans or `#f`.
+`client`, `cursor` and `session` are integer ids. `db`, `coll` and
+`field` are strings. `filter`, `update`, `docs`, `pipeline` and `opts` are
+Eta values (§6.3). `'()` as a filter or as options means "none". Option
+keys arrive already in the driver's spelling (§6.5).
 
 | Primitive | Description |
 | --- | --- |
 | `%mongo-version` | Driver version string (`mongoc_get_version()`). |
-| `%mongo-connect uri opts-json` | Parse `uri` (`mongodb://` or `mongodb+srv://`), apply pool options (TLS CA file, app name, `maxPoolSize`) and create the pool. Returns a client id. **Does not** contact the server. |
-| `%mongo-close! client` | Kill that client's cursors, end its sessions and destroy the pool. |
+| `%mongo-connect uri opts` | Parse `uri` (`mongodb://` or `mongodb+srv://`), apply pool options (TLS CA file, app name, `maxPoolSize`) and create the pool. Returns a client id. **Does not** contact the server. |
+| `%mongo-close! client` | Close the client and its cursors (§4, item 6). |
 | `%mongo-ping client` | `{ping: 1}` on `admin`. Returns `#t` or raises. Use it to fail fast. |
-| `%mongo-list-databases client` | JSON array of database descriptors. |
-| `%mongo-list-collections client db` | JSON array of collection descriptors. |
-| `%mongo-command client db cmd-json opts-json` | `runCommand`; returns the reply document. |
-| `%mongo-insert client db coll docs-json opts-json` | `docs-json` is an array. Uses `insert_one` when the array has one element and `insert_many` otherwise. Returns `{"insertedIds": […]}`, with server-generated `_id`s filled in. |
-| `%mongo-find client db coll filter-json opts-json` | Opts carry projection, sort, skip, limit, batchSize, maxTimeMS, hint, collation and session. Returns a cursor id. |
-| `%mongo-aggregate client db coll pipeline-json opts-json` | Returns a cursor id. |
-| `%mongo-cursor-next cursor n` | Next ≤ `n` documents as a JSON array, or `#f` when exhausted. At exhaustion the cursor closes itself. |
-| `%mongo-cursor-close! cursor` | Kill a cursor early. A no-op if it is already closed. |
-| `%mongo-update client db coll filter-json update-json opts-json` | Opts carry `many`, `upsert`, `arrayFilters`, `replace` and session. An update document or a pipeline is accepted. When `replace` is set, the call uses `replace_one`. Returns `{matched, modified, upsertedId}`. |
-| `%mongo-delete client db coll filter-json opts-json` | Opts carry `many` and session. Returns `{deleted}`. |
-| `%mongo-count client db coll filter-json opts-json` | `count_documents`, or `estimated_document_count` when `filter-json` is `""` and opts has `estimated`. |
-| `%mongo-distinct client db coll field filter-json opts-json` | JSON array of values. |
-| `%mongo-bulk-write client db coll ops-json opts-json` | Ordered or unordered bulk of `insertOne`, `updateOne`, `updateMany`, `replaceOne`, `deleteOne` and `deleteMany` ops. Returns per-kind counts and `upsertedIds`. Uses the 2.x bulk-write API. |
-| `%mongo-index-create client db coll keys-json opts-json` | `keys-json` must keep key order (§6.4). Returns the index name. |
+| `%mongo-list-databases client` | Vector of database descriptors. |
+| `%mongo-list-collections client db` | Vector of collection descriptors. |
+| `%mongo-command client db cmd opts` | `runCommand`; returns the reply document. |
+| `%mongo-insert client db coll docs opts` | `docs` is a vector. Uses `insert_one` when it has one element and `insert_many` otherwise. The codec adds a new ObjectId `_id` as the first field of any document without one. Returns the vector of `_id`s. |
+| `%mongo-find client db coll filter opts` | Opts carry projection, sort, skip, limit, batchSize, maxTimeMS, hint, collation and `ordered`. Returns a cursor id. |
+| `%mongo-aggregate client db coll pipeline opts` | Returns a cursor id. |
+| `%mongo-cursor-next cursor n` | Vector of the next ≤ `n` documents, or `#f` when exhausted. At exhaustion the cursor closes itself. |
+| `%mongo-cursor-close! cursor` | Close a cursor early. A no-op if it is already closed. |
+| `%mongo-update client db coll filter update opts` | Opts carry `many`, `upsert`, `arrayFilters` and `replace`. An update document or a pipeline is accepted. When `replace` is set, the call uses `replace_one`. Returns `matched`, `modified` and `upsertedId`. |
+| `%mongo-delete client db coll filter opts` | Opts carry `many`. Returns the number deleted. |
+| `%mongo-count client db coll filter opts` | `count_documents`, or `estimated_document_count` when opts has `estimated`. |
+| `%mongo-distinct client db coll field filter opts` | Vector of values. |
+| `%mongo-index-create client db coll keys opts` | `keys` must keep key order (§6.4). Returns the index name. |
 | `%mongo-index-drop client db coll name` | Drop one index. |
 | `%mongo-collection-drop client db coll` | Drop a collection. Missing collections are not an error. |
-| `%mongo-session-start client opts-json` | Start a session (causal consistency on by default). Returns a session id. |
+| `%mongo-last-error client-or-#f` | Last error text, or `#f`. |
+| `%mongo-oid-parse text`, `%mongo-oid->string bytes` | Convert an ObjectId between 24 hex digits and 12 bytes. No client needed. |
+| `%mongo-decimal-parse text`, `%mongo-decimal->string bytes` | Convert a Decimal128 between text and its 16 bytes. No client needed. |
+
+Added in 0.2.0:
+
+| Primitive | Description |
+| --- | --- |
+| `%mongo-bulk-write client db coll ops opts` | Ordered or unordered bulk of `insertOne`, `updateOne`, `updateMany`, `replaceOne`, `deleteOne` and `deleteMany` ops. Returns per-kind counts and `upsertedIds`. |
+| `%mongo-session-start client opts` | Start a session (causal consistency on by default). Returns a session id. |
 | `%mongo-session-end! session` | End the session. Aborts any open transaction. |
-| `%mongo-txn-start! session opts-json` | Start a transaction (read/write concern, read preference). |
+| `%mongo-txn-start! session opts` | Start a transaction (read/write concern, read preference). |
 | `%mongo-txn-commit! session` | Commit. Retries `UnknownTransactionCommitResult` once, as the drivers spec requires. |
 | `%mongo-txn-abort! session` | Abort. |
-| `%mongo-last-error client-or-#f` | Last error text, or `#f`. |
+| `%mongo-cancel-token client` | Create a cancel token (§4, item 9). Returns its id. |
+| `%mongo-cancel! token` | Cancel the operations using the token. |
 
-Sessions are passed into operations through a reserved option key,
-`{"$etaSession": <id>}`. The sidecar removes that key and calls
-`mongoc_client_session_append` on the real opts. The key never
-reaches the server.
+Sidecar-only options (`many`, `replace`, `estimated`, `ordered` and
+`exactTypes` on reads and, in 0.2.0, `session` and `cancel`) are taken
+out of `opts` before the rest is encoded, so they never reach the
+server. A session id is looked up and applied with
+`mongoc_client_session_append`, and the operation then runs on the
+session's own client, not on one popped from the pool.
 
 ### 5.4 Errors
 
@@ -351,9 +436,12 @@ category taken from `domain`/`code`, which callers can match on:
 | `mongo:duplicate-key` | Server code 11000/11001 |
 | `mongo:write-conflict` | Code 112, or the `TransientTransactionError` label |
 | `mongo:timeout` | `MaxTimeMSExpired` (50) or a socket timeout |
-| `mongo:invalid-json` | `bson_init_from_json` failed. The message names the argument. |
+| `mongo:invalid-value` | The codec (§5.2) could not convert an argument. The message names the argument and the path. |
+| `mongo:ambiguous-order` | A hash map with more than one key where order matters (§6.4) |
 | `mongo:closed` | Use of a closed or unknown client, cursor or session id |
-| `mongo:wrong-thread` | A cursor or session used from a thread other than its owner |
+| `mongo:wrong-actor` | A cursor or session used from an actor other than the one that opened it (§4, item 4) |
+| `mongo:pool-exhausted` | No free client within `waitQueueTimeoutMS` (§4, item 5) |
+| `mongo:cancelled` | The operation's cancel token was cancelled (0.2.0; §4, item 9) |
 | `mongo:server` | Any other server error. `code` and `codeName` are kept in the message. |
 
 Write errors on bulk and many-inserts report the index of the failing
@@ -383,28 +471,31 @@ default). The sidecar does not add its own retries.
 (module db.mongodb
   (export
     ;; connection
-    mongo:connect mongo:close! mongo:ping mongo:with-client
+    mongo:version mongo:connect mongo:close! mongo:ping mongo:with-client
     mongo:list-databases mongo:list-collections mongo:command
     ;; collections (a plain record: client + db + name)
     mongo:collection mongo:collection?
     ;; CRUD
     mongo:insert-one! mongo:insert-many!
-    mongo:find mongo:find-one mongo:find-columns
+    mongo:find mongo:find-one
     mongo:update-one! mongo:update-many! mongo:replace-one!
     mongo:delete-one! mongo:delete-many!
     mongo:count mongo:estimated-count mongo:distinct
-    mongo:aggregate mongo:bulk-write!
+    mongo:aggregate
     ;; cursors
     mongo:cursor mongo:cursor-next mongo:cursor-close!
     mongo:cursor-for-each mongo:cursor->list
     ;; indexes, collections
     mongo:create-index! mongo:drop-index! mongo:drop-collection!
-    ;; transactions (M3)
+    ;; 0.2.0
+    mongo:bulk-write! mongo:find-columns
     mongo:with-session mongo:with-transaction
+    mongo:cancel-token mongo:cancel!
     ;; BSON types
     mongo:oid mongo:oid? mongo:oid->string mongo:oid-timestamp
     mongo:date mongo:date? mongo:date->epoch-ms
-    mongo:int64 mongo:int64? mongo:decimal mongo:decimal?
+    mongo:int64 mongo:int64? mongo:int64->integer
+    mongo:decimal mongo:decimal? mongo:decimal->string
     mongo:binary mongo:binary? mongo:timestamp mongo:regex
     mongo:last-error))
 ```
@@ -424,7 +515,7 @@ default). The sidecar does not add its own retries.
 
 (mongo:find trades (hash-map "qty" (hash-map "$gt" 0))
             '((sort . (("px" . -1))) (limit . 10)))
-;; => (#<hash-map {"_id" #<oid 6650…> "sym" "ES" "qty" 2 "px" 5021.25}>)
+;; => (#hashmap{"_id" #(mongo:oid #u8(102 80 …)) "sym" "ES" "qty" 2 "px" 5021.25})
 
 (mongo:aggregate trades
   (vector (hash-map "$group" (hash-map "_id" "$sym"
@@ -441,29 +532,70 @@ batches of `batch-size` documents (default 1000).
 
 | BSON | Eta (read) | Eta (write) accepts |
 | --- | --- | --- |
-| document | hash map (string keys) | hash map, or **alist** (keeps order, §6.4) |
-| array | vector | vector or proper list |
+| document | hash map (string keys) | hash map, or **alist** (keeps order, §6.4); string or symbol keys |
+| array | vector | vector, or a non-empty proper list that is not an alist |
 | string | string | string, symbol (written as string) |
-| int32 / int64 | exact integer | exact integer: int32 if it fits, int64 otherwise |
-| double | flonum | flonum |
+| int32 / int64 | exact integer (see `exact-types` below) | exact integer: int32 if it fits, int64 otherwise |
+| double | flonum | flonum, always as a double (`2.0` stays a double) |
 | bool | `#t` / `#f` | `#t` / `#f` |
 | null | `'()` | `'()` (same as `std.json`) |
-| ObjectId | `(mongo:oid "hex")` tagged value | same |
-| Date | `(mongo:date epoch-ms)` tagged value | same, or a `std.time` instant (M2) |
-| Int64 (explicit) | plain exact integer | `(mongo:int64 n)` to force int64 when it fits int32 |
-| Decimal128 | `(mongo:decimal "1.10")` (string-backed, exact) | same |
-| Binary | `(mongo:binary subtype bytevector)` | same; a bare bytevector means subtype 0 |
-| Timestamp | `(mongo:timestamp t i)` | same |
-| Regex | `(mongo:regex pattern flags)` | same |
-| MinKey / MaxKey / undefined / DBPointer / code | tagged `(mongo:other "<ejson>")` passthrough | same (round-trips unchanged) |
+| ObjectId | `#(mongo:oid <12-byte bytevector>)` | same; `(mongo:oid "hex")` makes one |
+| Date | `#(mongo:date epoch-ms)` | same; `(mongo:date (time:now-ms))` is the current time |
+| int64 that fits int32 | exact integer, or `#(mongo:int64 n)` with `exact-types` | `#(mongo:int64 n)` |
+| Decimal128 | `#(mongo:decimal <16-byte bytevector>)` (exact) | same; `(mongo:decimal "1.10")` makes one |
+| Binary | `#(mongo:binary subtype bytevector)` | same; a bare bytevector means subtype 0 |
+| Timestamp | `#(mongo:timestamp t i)` | same |
+| Regex | `#(mongo:regex pattern flags)` | same |
+| MinKey / MaxKey / undefined / DBPointer / code / symbol | `#(mongo:other "<canonical extended JSON>")` | same (round-trips unchanged) |
 
-Tagged values are small records defined in `db.mongodb`. They print
-readably and compare with `equal?`. The decoder walks the decoded JSON
-once and replaces any single-key hash map whose key is a known `$`
-wrapper (`$oid`, `$date`, `$numberDecimal`, `$binary`, `$timestamp`,
-`$regularExpression`, `$minKey`, …) with its tagged value. A user field
-whose name starts with `$` and that is not one of those wrappers is
-left as it is.
+**Tagged values are plain vectors** whose first element is one of the
+`mongo:` symbols above. Programs should use the constructors, predicates
+and accessors (§6.1) rather than the vector layout. The alternatives were
+tested on Eta 0.4.1:
+
+| Representation | `equal?` by content | Sent between actors | Built from C++ |
+| --- | --- | --- | --- |
+| Tagged vector | yes | yes | yes |
+| `term` (compound term) | **no** | **no** (`%actor-send` rejects it) | yes |
+| `define-record-type` | yes | not tested | awkward: a record is a vector with a generated tag that the sidecar would have to learn |
+
+Tagged vectors also work as hash-map keys, so an ObjectId can index a map.
+
+**ObjectIds and decimals hold bytes, not text.** Eta never frees a string
+(§11.2, X1), and every document has a different `_id`. Text ids would
+therefore leak at least 145 bytes per document read. Bytevectors are
+collected normally. The cost is that a printed ObjectId is not readable, so
+programs show it with `mongo:oid->string`, which does make a string.
+Bytevectors inside tagged vectors were checked on Eta 0.4.1 for `equal?`,
+for use as map keys and for sending between actors.
+
+Consequences to document:
+
+1. **A tag never collides with data read from MongoDB**, because reads
+   never produce symbols in any other position. On write, a vector that
+   starts with one of these symbols is always taken as a tagged value. If
+   it is malformed, it raises `mongo:invalid-value` rather than being
+   stored as an array.
+2. **Integer width is kept only on request.** By default an int64 that fits
+   in int32 reads as a plain integer, and writing it back stores an int32.
+   MongoDB compares the two as equal, but `$type` queries, schema validation
+   and typed clients can tell them apart. Two ways to avoid the change:
+   - Change fields with `mongo:update-one!` and `$set`. The server leaves
+     every other field as it was. The docs recommend this first.
+   - To read a whole document and write it back, read it with
+     `'(exact-types . #t)`. Small int64s then come back as
+     `#(mongo:int64 n)`, and the round trip is exact. It is not the default
+     because arithmetic on such a field needs `mongo:int64->integer`.
+3. **Alist or array?** A non-empty proper list whose elements are all
+   pairs with a string or symbol `car` is a document. So
+   `(("ES" 1) ("NQ" 2))` is a document, not an array of lists. Use
+   vectors for arrays to avoid the question.
+4. **`'()` is null, not an empty array or document.** Write `#()` or
+   `(hash-map)` for those. The exception is a top-level filter or options
+   argument, where `'()` means "none".
+5. **Field names beginning with `$`** are passed through as they are, in
+   both directions. Extended JSON wrappers such as `{"$oid": …}` are not
+   interpreted.
 
 ### 6.4 Key order
 
@@ -476,19 +608,19 @@ keys and commands (`{a: 1, b: -1}` is not the same index as
    commands, and the wrapper **rejects a hash map with more than one
    key** for those three arguments, raising `mongo:ambiguous-order`.
 2. The read side returns hash maps by default. The option
-   `'(ordered . #t)` on `find`, `aggregate` and `cursor` returns
-   **alists** in server order instead. The wrapper uses a JSON
-   decoder mode that keeps order (§11.2).
+   `'(ordered . #t)` on `find`, `aggregate` and `cursor` makes the codec
+   build **alists** in server order instead. An empty document is still
+   an empty hash map in this mode, since `'()` would read as null.
 
 ### 6.5 Options
 
 Options are alists with symbol keys. The wrapper converts them from
 Eta naming to the driver's camelCase (`'batch-size` ↔ `batchSize`,
-`'max-time-ms` ↔ `maxTimeMS`), the same normalisation the HiGHS plan
-uses. Unknown option keys raise an error rather than being passed
-through silently, which catches typos such as `'limt`.
+`'max-time-ms` ↔ `maxTimeMS`). Only option names are converted, never
+keys inside an option's value. Unknown option keys raise an error rather
+than being passed through silently, which catches typos such as `'limt`.
 
-### 6.6 Column reads for analysis
+### 6.6 Column reads for analysis (0.2.0)
 
 ```scheme
 (mongo:find-columns trades (hash-map) '("sym" "px" "qty"))
@@ -500,9 +632,9 @@ through silently, which catches typos such as `'limt`.
 This has the same shape as `duckdb:query-columns`. Missing fields
 are `#f`. Dotted paths (`"fill.px"`) are allowed. A column's type is
 the widest type seen in it (`int` < `double`, anything else is
-`string` text). In v1 the function is implemented in Eta over the
-cursor, with a projection pushed down to the server. M5 may move it
-into C++ if §7.3 P2 shows that is needed.
+`string` text). The first version is written in Eta over the cursor, with
+a projection pushed down to the server. M4 may move it into C++ if §7.3 P2
+shows that is needed.
 
 ---
 
@@ -512,25 +644,28 @@ into C++ if §7.3 P2 shows that is needed.
 
 | # | Test | Pass condition |
 | --- | --- | --- |
-| U1 | EJSON round trip of every BSON type in §6.3 through `mongodb_bson` | byte-identical BSON after JSON → BSON → JSON → BSON |
-| U2 | `$etaSession` key removal | removed from opts; other keys and their order unchanged |
-| U3 | URI redaction | the password never appears in any error text produced by a failed connect |
-| U4 | Registry: ids never reused; operations on closed ids → `mongo:closed` | as stated |
-| U5 | Registry: close client with open cursors/sessions | all freed (checked under ASan/CRT debug heap on CI) |
-| U6 | Declared vs registered primitives | the set in `eta.toml` equals the set the entrypoint registers |
+| U1 | BSON → Eta (`ordered`, `exact-types`) → BSON for every type in §6.3 | byte-identical |
+| U2 | Eta → BSON of `2.0`, `2`, 2³¹, the int64 limits and `(mongo:int64 2)` | double, int32, int64, int64, int64 |
+| U3 | Decode 1 000 generated documents (fixed seed) with a collection forced at every allocation (`heap.set_gc_torture(true)`), plus the source check for direct factory calls | each result equals a decode without forced collections; no direct calls |
+| U4 | Invalid input: a procedure, a cyclic list, invalid UTF-8, a malformed tagged vector, nesting over 100 | `mongo:invalid-value` naming the path; no crash |
+| U5 | URI redaction | the password never appears in any error text produced by a failed connect |
+| U6 | Registry: ids never reused; closed ids; close while another thread is in a call | `mongo:closed` after close; the running call finishes; the pool is freed once |
+| U7 | Declared vs registered primitives | the set in `eta.toml` equals the set the entrypoint registers |
 
 ### 7.2 Eta tests against a live server
 
-The tests run when `ETA_MONGODB_TEST_URI` is set and are skipped (and
-reported as skipped) otherwise, as the `eta-http` loopback tests do.
-CI starts `mongo:<pinned major>` in a container as a **single-node
-replica set**, which transactions need. Each run uses its own database
-name (`eta_test_<pid>_<time>`) and drops it afterwards.
+The tests run when `ETA_MONGODB_TEST_URI` is set. Otherwise they are
+skipped, and CTest reports them as skipped rather than passed. CI (Linux
+x64) starts a pinned `mongo` image as a **single-node replica set**, which
+the 0.2.0 transaction tests need. CI has no Windows job, so Windows is
+tested locally, against the same image in Docker Desktop, before each
+release. Each run uses its own database name (`eta_test_<pid>_<time>`) and
+drops it afterwards.
 
 | # | Test | Pass condition |
 | --- | --- | --- |
 | E1 | connect, ping, close; using the client after close | ping `#t`; then `mongo:closed` |
-| E2 | insert-one / find-one round trip of every type in §6.3 | `equal?` to the original |
+| E2 | insert-one / find-one round trip of every type in §6.3, including a `2.0` field | `equal?` to the original; `$type` on the server reports `double` |
 | E3 | insert-many 10 000 docs; cursor with batch-size 500 | 10 000 docs in 20 batches; cursor closed at the end |
 | E4 | update-one/many, upsert, replace, delete-one/many | reported counts match the documents actually changed |
 | E5 | unique index + duplicate insert | `mongo:duplicate-key` raised |
@@ -539,169 +674,281 @@ name (`eta_test_<pid>_<time>`) and drops it afterwards.
 | E8 | bulk-write mixed ordered, with one failing op | earlier ops applied; error names the failing index |
 | E9 | transaction commit and abort | committed writes visible; aborted writes not |
 | E10 | two actors share one client id, 1 000 inserts each | 2 000 documents; no crash; one pool |
-| E11 | cursor used from a second actor | `mongo:wrong-thread` |
+| E11 | cursor used from a second actor; more open cursors than `maxPoolSize` | `mongo:wrong-actor`; `mongo:pool-exhausted`, not a hang |
 | E12 | find-columns on mixed int/double field | type `double`, values exact |
 | E13 | `maxTimeMS` 1 on a slow `$where`/sleep | `mongo:timeout` |
+| E14 | cancel a 60 s aggregation from another actor, with every ordinary pool client in use; then reuse the token and the client | `mongo:cancelled` within 2 s; the token fails at once; the client still works |
+| E15 | an int64 `5` read with `exact-types` and written back with replace-one; then without it | `$type` is `long`; then `int` |
 
 ### 7.3 Performance (recorded, not gated in v1)
 
 | # | Measurement |
 | --- | --- |
-| P1 | Read 100 000 small documents: time in the driver, in EJSON text and in `json:read-string` |
+| P1 | Read 100 000 small documents: time in the driver and time building Eta values |
 | P2 | `find-columns` for 1 000 000 docs × 3 numeric fields, against `duckdb:query-columns` over the same data in Parquet |
-
-If P1 shows that JSON decoding takes more than ~50% of the time, M5
-starts the direct BSON → Eta builder.
+| P3 | Process memory while reading 1 000 000 and then 5 000 000 documents that differ only in `_id` and a decimal field |
 
 ---
 
 ## 8) Documentation deliverables
 
-1. `db/mongodb/README.md`, in the same shape as the
-   DuckDB README: a table of opening, CRUD, cursors, types and errors.
-2. `docs/stdlib/db-mongodb.md`, the reference. It covers §6.3 value
-   mapping and §6.4 key order prominently, because those are the parts
-   that surprise people.
-3. `docs/stdlib.md`: one line under "Databases", next to `db.duckdb`.
-4. `cookbook/db/mongodb-trades.eta`: insert fills, aggregate P&L by
-   symbol, `find-columns` into `std.stats`, plot with `std.chart`.
-5. `docs/build.md`: the optional-package bullet with
-   `-DETA_MONGODB_FETCH_UPSTREAM=ON` and the build cost.
+1. `db/mongodb/README.md`, in the same shape as the DuckDB README: a
+   table of opening, CRUD, cursors, types and errors.
+2. `docs/mongodb.md`, the reference. It covers the §6.3 value mapping and
+   §6.4 key order prominently, because those are the parts that surprise
+   people.
+3. `README.md`: a row in the package table, the `ETA_PACKAGES_MONGODB`
+   build option and the layout entry.
+4. `examples/mongodb-trades.eta`: insert fills and aggregate P&L by
+   symbol. In 0.2.0 it also reads columns into `std.stats` and plots them
+   with `std.chart`.
+5. `docs/mongodb.md` also has a short "Large reads" section: project only
+   the fields you need, prefer codes and numbers to long unique text, set
+   `ETA_HEAP_SOFT_LIMIT` to bound uncollected garbage, and the status of the
+   Eta fixes in §11.2.
 
 ---
 
 ## 9) Build and packaging touchpoints
 
-1. `db/mongodb/CMakeLists.txt`: copy it from
-   `eta-duckdb` (eta_core import, `MODULE` library,
-   `ETA_NATIVE_EXPORT_SYMBOLS`, unit-test target), swap the upstream
-   for §3.3, and stage into `libs/<arch>/`.
-2. `scripts/build_packages.*`: add `db/mongodb` to the package list.
-3. `scripts/build-release.*`: include the sidecar in the bundle. Like
-   DuckDB, it costs nothing until first use because of lazy loading.
-   The bundle must carry the Apache-2.0 `NOTICE`/`COPYING` from the
-   driver.
-4. `scripts/check-windows-bundle.ps1` / `check-unix-bundle.sh`: add
-   the artefact to the allow-list.
-5. SHA-256s in `eta.toml` are filled in by the existing lock flow once
-   the release artefacts are frozen.
+1. `db/mongodb/CMakeLists.txt`: copy it from `eta-duckdb` (the Eta SDK
+   lookup, module library, exported symbols and unit-test target), enable
+   C as well as C++, swap the upstream for §3.3, and stage into
+   `libs/<arch>/`.
+2. Top-level `CMakeLists.txt`: `option(ETA_PACKAGES_MONGODB … ON)` and its
+   `add_subdirectory`.
+3. `scripts/release-package.cmake`: map `mongodb` to `db/mongodb`, and add
+   it to the usage and error messages.
+4. `.github/workflows/ci.yml`: start the MongoDB container and set
+   `ETA_MONGODB_TEST_URI`.
+5. Release with `scripts/release-package.*` on Windows and Linux, then tag
+   `mongodb-v0.1.0` and upload `dist/`, as README.md describes. The
+   script records the SHA-256s. Also upload the driver's `COPYING` and
+   `THIRD_PARTY_NOTICES`.
 6. Release checklist: one line, "check mongo-c-driver advisories;
    bump pin if any".
+7. `eta.toml` says `license = "Apache-2.0"`, matching `LICENSE.txt`. The
+   other four manifests in the repository say MIT (§11.1, problem 6).
 
 ---
 
 ## 10) Phased delivery
 
-### M0: Vetting and scaffolding (1 day)
+### M0: Scaffolding
 
-1. Record the pin, its date and the release cadence in §3.2. Confirm
-   the M0 items in §3.3.
+1. Confirm the pin (§3.2) and the two build questions in §3.3.
 2. Copy the `eta-duckdb` skeleton. Add `eta.toml` with placeholder
    SHAs, an entrypoint that registers `%mongo-version` only, and the
-   `(module db.mongodb …)` stub.
+   `(module db.mongodb …)` stub. Declare each primitive in `eta.toml` as
+   it is implemented.
 3. Build against the fetched driver on Windows and Linux.
 
 Gate: `(import db.mongodb)` then `(mongo:version)` loads the sidecar
-lazily and prints the driver version. U6 passes.
+lazily and prints the driver version. U7 passes.
 
-### M1: Connect, CRUD, cursors (3 days)
+### M1: Codec, connect, CRUD, cursors
 
-1. Registry (§4), EJSON helpers (§5.2), errors (§5.4), redaction
-   (§5.5).
-2. Primitives for connect, close, ping, insert, find, cursor-next,
-   cursor-close, update, delete, count and last-error.
-3. Wrapper: value mapping (§6.3), options (§6.5), CRUD and cursor API.
-4. Tests U1–U5 and E1–E5. Bring up the CI container job.
+1. The codec first (§5.2), with U1–U4. Everything else depends on it, and
+   it needs no server.
+2. Registry (§4), errors (§5.4), redaction (§5.5), with U5 and U6.
+3. Primitives for connect, close, ping, insert, find, cursor-next,
+   cursor-close, update, delete, count, collection-drop, command,
+   last-error and the ObjectId and decimal conversions. (The tests need the last few to clean up after themselves.)
+4. Wrapper: tagged values (§6.3), key order (§6.4), options (§6.5), CRUD
+   and cursor API.
+5. Tests E1–E4, E10, E11 and E15. Bring up the CI container.
 
-Gate: E1–E5 green on Windows and Linux against the container.
+Gate: U1–U7, E1–E4, E10, E11 and E15 green on Windows and Linux, with E10
+run 20 times.
 
-### M2: Aggregation, indexes, bulk, order (2 days)
+### M2: Aggregation, indexes; release 0.1.0
 
-1. Aggregate, distinct, bulk-write, index create/drop, collection
-   drop, command, list-databases and list-collections.
-2. Alist inputs and the `ordered` read mode (§6.4). Accept a
-   `std.time` instant for dates.
-3. Tests E6–E8 and E13.
+1. Aggregate, distinct, index create/drop, list-databases and
+   list-collections. Tests E5, E6, E7 and E13.
+2. Performance runs P1 and P3, with the numbers recorded in §7.3. P3 must
+   level off; if it keeps growing, something in the codec still makes a
+   string per document.
+3. README, reference and example (§8). Packaging (§9). Correct the licence
+   field in the other manifests (§11.1, problem 6).
 
-Gate: E6–E8 and E13 green.
+Gate: E5, E6, E7 and E13 green. A project that depends on the
+`mongodb-v0.1.0` tag builds and runs the example on Windows and Linux.
 
-### M3: Sessions, transactions, actors (2 days)
+### M3: Bulk writes, transactions, cancellation, columns; release 0.2.0
 
-1. Session and transaction primitives. `mongo:with-transaction`
+1. Bulk write. Test E8.
+2. Session and transaction primitives. `mongo:with-transaction`
    retries the whole body on `TransientTransactionError`, up to a
-   bounded time (120 s by default, as the drivers spec says).
-2. Thread-ownership checks for cursors and sessions.
-3. Tests E9–E11.
+   bounded time (120 s by default, as the drivers spec says). Test E9.
+3. Cancel tokens (§4, item 9), which reuse the session code. Test E14.
+4. `mongo:find-columns` (§6.6). Test E12 and performance run P2.
 
-Gate: E9–E11 green, including under the actor stress test E10 run 20
-times.
+Gate: E8, E9, E12 and E14 green on Windows and Linux.
 
-### M4: Columns, docs, release (2 days)
+### M4 (optional, later)
 
-1. `mongo:find-columns` (§6.6). Test E12.
-2. Performance runs P1 and P2, with the numbers recorded in §7.3.
-3. README, stdlib reference, cookbook and build-doc bullet.
-4. Packaging (§9). Freeze the SHAs for Windows and Linux x64.
-
-Gate: a fresh checkout and `scripts/build_packages.*` produce a
-loadable sidecar. The cookbook example runs against the container.
-The bundle check is green.
-
-### M5 (optional, later)
-
-1. A direct BSON → Eta value builder, if P1 calls for it.
-2. Change streams (`mongo:watch`) delivered to an actor mailbox.
-3. `MONGODB-AWS` authentication, which shares the credential chain
+1. Change streams (`mongo:watch`) delivered to an actor mailbox.
+2. `MONGODB-AWS` authentication, which shares the credential chain
    with `net.s3`.
-4. `find-columns` in C++, if P2 calls for it.
+3. `find-columns` in C++, if P2 calls for it.
 
 ---
 
-## 11) Open questions and risks
+## 11) Known problems and proposed solutions
 
-1. **Option names and ICU (M0).** The 2.x CMake option names and
-   whether SASLprep pulls in ICU must be confirmed against the pinned
-   tag. If ICU would be needed, SCRAM-SHA-256 with non-ASCII passwords
-   becomes a documented limitation rather than a reason to bundle ICU.
-2. **Ordered JSON decode.** §6.4's `ordered` mode needs `std.json` to
-   decode objects as alists in source order. If `json:read-string`
-   has no such mode, add one: a small, separately useful change to
-   `std.json` landed as M2's first step.
-3. **Integer width.** Values above the fixnum range must come back as
-   exact integers (bignums) through `keep-integers-exact?`. Confirm in
-   M1 that Eta's integer tower covers the full int64 range and that
-   `std.json` writes exact integers with no `.0`. Otherwise an int
-   field could silently turn into a double on a round trip.
-4. **Cancellation.** A blocking call can't be interrupted by
-   `pool:cancel!` today. A per-call `maxTimeMS` is the supported
-   bound. Wiring cancellation to `mongoc_client_pool` shutdown is a
-   later question.
-5. **TLS on macOS.** The driver's `DARWIN` (Secure Transport) backend
-   is deprecated by Apple. If upstream drops it, macOS builds switch
-   to OpenSSL and the bundle gains that dependency on macOS only.
-6. **Bundle size.** A static driver with TLS adds roughly 2–4 MB per
-   platform, to be confirmed in M4. That is acceptable because of
-   lazy loading.
-7. **License.** Apache-2.0 requires the NOTICE file in redistributions.
-   §9.3 covers it. Audit any transitive pieces (for example, a bundled
-   `utf8proc` or `zlib`) in M4.
+Measurements are from Eta 0.4.1 on Windows x64, 2026-12-15. Causes in Eta
+were found by reading the source in the `eta` repository. None of the
+solutions below has been implemented yet.
+
+### 11.1 Solved in this package
+
+| # | Problem | Solution | Where | Proved by |
+| --- | --- | --- | --- | --- |
+| 1 | An int64 that fits int32 is stored as int32 after a read and write | `exact-types` reads; recommend `$set` updates (§6.3) | M1 | U1, E15 |
+| 2 | Each document read leaks its `_id` text, because Eta never frees strings | Hold ObjectIds and decimals as bytes (§6.3). Text fields still need X1 | M1 | P3 |
+| 3 | A missed GC root in the codec corrupts data, rarely and silently | All allocation goes through `ValueBuilder`, checked by forced collections (§5.2) | M1 | U3 |
+| 4 | A running operation can't be cancelled; `pool:cancel!` only drops queued jobs | Cancel tokens built on `killSessions` (§4, item 9) | M3 | E14 |
+| 5 | Open cursors can use up the pool and block forever | The registry counts clients, with a timed wait (§4, item 5) | M1 | E11 |
+| 6 | Four manifests (`eta-duckdb`, `eta-lightgbm`, `eta-http`, `hello_world`) say MIT, but `LICENSE.txt` and the README say Apache 2.0 | Set all of them to `Apache-2.0`. Published tags keep the old text; each package is corrected from its next release | M2 | review |
+| 7 | macOS: Secure Transport is deprecated by Apple and has no TLS 1.3 | Build macOS with OpenSSL (below) | first macOS release | TLS connection test on macOS |
+
+**macOS TLS.** No package ships a macOS build today, so nothing is blocked.
+Before the first one, replace `ENABLE_SSL DARWIN` with a static OpenSSL 3
+built from pinned sources by a shared `cmake/FetchOpenSSL.cmake`. `eta-http`
+needs the same thing: it uses Secure Transport with curl 8.13.0, and curl
+removed that backend in 8.15.0. A static OpenSSL does not read the macOS
+Keychain, so the sidecar defaults `tlsCAFile` to `/etc/ssl/cert.pem`, the
+root list macOS provides, unless the URI or options name another. Check in
+that release that the file is still there. An OpenSSL advisory then also
+means a sidecar rebuild.
+
+### 11.2 Better solved in Eta
+
+These affect every Eta program, not only this package. They are proposals
+for the `eta` repository, in the order they should be done.
+
+| # | Problem | Proposed for | Needed by 0.1.0? |
+| --- | --- | --- | --- |
+| X2 | A finished actor's memory is not freed | 0.4.x patch | No |
+| X3 | `json:write-string` writes `2.0` as `2` | 0.4.x patch | No, the codec avoids JSON |
+| X1 | Strings are never freed | 0.5.0 | No, but large text reads need it |
+| X4 | The heap limit does not count the contents of vectors and maps | 0.5.0 | No |
+
+X1 and X4 change classes that sidecars compile in from the SDK headers
+(`InternTable`, `Heap`). They must wait for a minor release, which every
+package is rebuilt for anyway.
+
+**X2. Free an actor's runtime when it exits.**
+
+- *Measured.* Actors that each made 1 000 000 strings and finished, run one
+  after another with a 1.5 s pause, peaked at 480 MB for one, 1.5 GB for
+  four and 3.0 GB for eight.
+- *Cause.* `ActorSystem` keeps the `ActorProcess` record of an exited actor
+  in `processes_` until shutdown. The record's `entry` function holds the
+  `SpawnedActorState`, which owns the actor's heap, string table and VM.
+- *Solution.* Keep the small record, so that pids, monitors and exit reasons
+  work as now, but release `entry` once the actor has exited **and** its
+  last slice has returned. An actor killed through a link may still be
+  running, so the worker that ran the slice does the release, after
+  `entry(pid)` returns. An actor that is not running is released by whoever
+  ends it. Move `entry` out under the lock and destroy it after unlocking,
+  because destroying a VM can take time and may run other cleanup code.
+- *Test.* The measurement above stays flat from one actor to eight, in both
+  scheduler modes, including actors killed while running.
+- *Why first.* It is small, and it gives a working answer for large text
+  reads before X1: read each batch in its own actor and send back only the
+  results.
+
+**X3. Keep doubles as doubles in JSON.**
+
+- *Cause.* `json::serialize` (`eta/util/json.h`) uses `format_double`, which
+  drops the decimal point from whole numbers.
+- *Solution.* Append `.0` when the text has no `.`, `e` or `E`, as
+  `format_flonum` already does. NaN and infinities are still rejected.
+- *Effect.* `(json:write-string 2.0)` gives `2.0`. It is the same number to
+  any JSON reader, but the text changes, so it needs a release note. The
+  language server and debugger share this function and need a test run.
+
+**X1. Collect unused strings.**
+
+- *Measured.* Making 5 and 10 million distinct short strings peaked at 786
+  and 1 476 MB, about 145 bytes each. Making 10, 40 and 80 million vectors
+  levelled off at about 990 MB, so ordinary objects are collected.
+- *Cause.* Every string is an entry in `InternTable`, which has no way to
+  remove one. The collector does not track strings at all.
+- *Solution.* Mark and sweep the table:
+  1. Split entries into *pinned* and *collectable*. `make_string` creates
+     collectable entries. `intern` and `make_symbol` pin, and pin an
+     existing entry too, so symbols and bytecode constants are never
+     collected.
+  2. The marking pass records each string id it meets.
+  3. Sweep unmarked collectable entries **only at a VM safe point with no
+     native function on the stack**, never from inside an allocation.
+     Existing C++ code holds strings without rooting them, which was always
+     safe until now. This rule keeps it safe without auditing every builtin.
+  4. Count the bytes in collectable strings and start a collection when they
+     pass a limit. Today a program that only makes strings never triggers
+     one.
+- *Main risk.* Native code that keeps a string *between* calls. Those places
+  must register a root, and need an audit. Ids are never reused, so a missed
+  one fails as "missing string" rather than showing another string's text.
+- *Test.* A sweep at every safe point across the whole Eta test suite, and
+  the measurement above levels off.
+- *Rejected.* Making strings ordinary heap objects. It changes the value tag
+  and `eq?` on strings, and breaks every function that takes a string.
+
+**X4. Count what objects really use.**
+
+- *Measured.* With the default 150 MB limit, the vector test above held
+  about 990 MB.
+- *Cause.* `Heap::allocate` adds `sizeof(T)`, which leaves out the elements
+  of vectors, hash maps and bytevectors.
+- *Solution.* Add each object's payload size when it is allocated, and store
+  the total in the entry's `size`, which `deallocate` already subtracts.
+  Objects that grow in place report the change.
+- *Effect.* Collections run more often at the same limit, so measure the
+  benchmarks and probably raise the default. Until then, a program that
+  reads large results can set `ETA_HEAP_SOFT_LIMIT` lower.
+
+### 11.3 Still to confirm
+
+1. **Driver build (M0).** The option names are checked against 2.6.1, but
+   the driver has not been built here yet. See the two questions in §3.3.
+2. **Sidecar size (M0).** A static driver with TLS is expected to add
+   roughly 2–4 MB per platform.
+3. **Driver licences (M2).** The driver is Apache-2.0, and the static build
+   includes the bundled `utf8proc`. §9 item 5 covers shipping the notices.
+   Check that nothing else is linked in.
+4. **Cancelling on replica sets and sharded clusters (M3).** E14 covers a
+   single-node replica set. Try it by hand on a three-node set, with a read
+   sent to a secondary, before 0.2.0.
 
 ---
 
 ## 12) Acceptance checklist
 
-- [ ] §3.2 records the pinned driver version, its release date and the
-      recent cadence.
+For 0.1.0:
+
+- [ ] §3.2 records the driver version actually pinned and its date.
 - [ ] `db/mongodb/` matches §2.
-- [ ] Every primitive in §5.3 is registered and declared (U6).
-- [ ] `db.mongodb` exports every symbol in §6.1.
-- [ ] U1–U6 pass with no server.
-- [ ] E1–E13 pass against the CI replica-set container on Windows and
-      Linux.
-- [ ] No password appears in any log or error (U3, plus a manual check
+- [ ] Every 0.1.0 primitive in §5.3 is registered and declared (U7).
+- [ ] `db.mongodb` exports every 0.1.0 symbol in §6.1.
+- [ ] U1–U7 pass with no server.
+- [ ] E1–E7, E10, E11, E13 and E15 pass against a replica-set container, in
+      CI on Linux and locally on Windows.
+- [ ] No password appears in any log or error (U5, plus a manual check
       with `ETA_MONGODB_LOG=debug`).
-- [ ] P1 and P2 are recorded.
-- [ ] README, `docs/stdlib/db-mongodb.md`, stdlib index, cookbook
-      example and build-doc bullet are written.
-- [ ] Real SHA-256s exist for the Windows x64 and Linux x64 artefacts.
-      The bundle check is green. The Apache-2.0 NOTICE is in the bundle.
+- [ ] P1 and P3 are recorded, and P3 levels off.
+- [ ] Every manifest in the repository names the right licence.
+- [ ] X1–X4 are filed against the `eta` repository.
+- [ ] The package README, `docs/mongodb.md`, the repository README and
+      the example are written.
+- [ ] The release has real SHA-256s for Windows x64 and Linux x64, and the
+      driver's licence notices.
+
+For 0.2.0:
+
+- [ ] The bulk, session, transaction and cancel primitives are registered
+      and declared (U7).
+- [ ] E8, E9, E12 and E14 pass on Windows and Linux, and P2 is recorded.
+- [ ] The docs and example cover the new functions.

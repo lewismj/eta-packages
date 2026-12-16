@@ -1,6 +1,6 @@
 [package]
 name = "eta-duckdb"
-version = "0.2.0"
+version = "0.2.1"
 license = "MIT"
 
 [compatibility]
@@ -26,28 +26,28 @@ primitives = [
 triple = "x86_64-pc-windows-msvc"
 artifact = "libs/amd64/eta_duckdb.dll"
 sha256 = "6d69b7bd588fc364bf3d11096c7c2f0bfdddcc175364d1fb6d3452c522fc4afb"
-url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.0/eta_duckdb-x86_64-pc-windows-msvc.dll"
+url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.1/eta_duckdb-x86_64-pc-windows-msvc.dll"
 
 [[native.targets]]
 triple = "x86_64-unknown-linux-gnu"
 artifact = "libs/amd64/libeta_duckdb.so"
-sha256 = "57676deb075297d61201e21308635cdc3a00f1f12de529d4e1f3f387ce8546b8"
-url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.0/libeta_duckdb-x86_64-unknown-linux-gnu.so"
+sha256 = "ec02a7385788f3ab905d2a5a67504916b83b3b3abeee8f03eb658513983f0777"
+url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.1/libeta_duckdb-x86_64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "aarch64-unknown-linux-gnu"
 artifact = "libs/arm64/libeta_duckdb.so"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.0/libeta_duckdb-aarch64-unknown-linux-gnu.so"
+url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.1/libeta_duckdb-aarch64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "x86_64-apple-darwin"
 artifact = "libs/amd64/libeta_duckdb.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.0/libeta_duckdb-x86_64-apple-darwin.dylib"
+url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.1/libeta_duckdb-x86_64-apple-darwin.dylib"
 
 [[native.targets]]
 triple = "aarch64-apple-darwin"
 artifact = "libs/arm64/libeta_duckdb.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.0/libeta_duckdb-aarch64-apple-darwin.dylib"
+url = "https://github.com/lewismj/eta-packages/releases/download/duckdb-v0.2.1/libeta_duckdb-aarch64-apple-darwin.dylib"
