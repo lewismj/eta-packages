@@ -1,0 +1,22 @@
+;;; mongodb_smoke.test.eta -- the sidecar loads and answers. Needs no server.
+
+(module db.mongodb.tests.smoke
+  (import std.test)
+  (import std.actor)
+  (import db.mongodb)
+  (begin
+
+    (define suite
+      (make-group
+        "db.mongodb smoke"
+        (list
+          (make-test "the version is the pinned driver's"
+            (lambda ()
+              (assert-equal "2.6.1" (mongo:version))))
+          (make-test "an actor's VM has the primitives too"
+            (lambda ()
+              (let ((me (self)))
+                (spawn (lambda () (send me (mongo:version))))
+                (assert-equal "2.6.1" (receive-after 10000))))))))
+
+    (print-tap (run suite))))

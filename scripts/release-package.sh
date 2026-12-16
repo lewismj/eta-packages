@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# release-package.sh <duckdb|lightgbm|http> <x.y.z> [eta-prefix] [build-dir]
+# release-package.sh <duckdb|lightgbm|http|mongodb> <x.y.z> [eta-prefix] [build-dir]
 #
 # Prepare one package release on Linux (or WSL): set its version, build and
 # test it against the Eta SDK, and put its sidecar in dist/. See
 # scripts/release-package.cmake. Commit, tag and upload are left to you.
 set -euo pipefail
 if [ $# -lt 2 ]; then
-    echo "usage: $0 <duckdb|lightgbm|http> <x.y.z> [eta-prefix] [build-dir]" >&2
+    echo "usage: $0 <duckdb|lightgbm|http|mongodb> <x.y.z> [eta-prefix] [build-dir]" >&2
     exit 2
 fi
 script_dir="$(cd "$(dirname "$0")" && pwd)"

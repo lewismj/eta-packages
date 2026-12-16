@@ -1,0 +1,576 @@
+;;; mongodb_live.test.eta -- the package against a real server.
+;;;
+;;; Needs ETA_MONGODB_TEST_URI, a replica set (one node will do). Uses a
+;;; database of its own, named in ETA_MONGODB_TEST_DB, and drops it at the end.
+
+(module db.mongodb.tests.live
+  (import std.test)
+  (import std.actor)
+  (import std.io)
+  (import std.collections)
+  (import std.os)
+  (import std.time)
+  (import db.mongodb)
+  (begin
+
+    (define uri (os:getenv "ETA_MONGODB_TEST_URI"))
+    (define db (os:getenv "ETA_MONGODB_TEST_DB"))
+    (define client (mongo:connect uri '((app-name . "eta-mongodb tests"))))
+
+    (defun coll (name) (mongo:collection client db name))
+
+    ;; The category of the error `thunk` raises, or what it returns.
+    (defun category (thunk)
+      (let ((result (catch 'runtime.error (thunk))))
+        (if (and (pair? result) (eq? (car result) 'runtime-error))
+            (car (cdr result))
+            result)))
+    (defun message (thunk)
+      (let ((result (catch 'runtime.error (thunk))))
+        (if (pair? result) (car (cdr (cdr result))) result)))
+
+    ;; n, n-1, ..., 1 mapped by f, so f is called with 1 last.
+    (defun build (n f)
+      (letrec ((loop (lambda (i acc) (if (= i 0) acc (loop (- i 1) (cons (f i) acc))))))
+        (loop n '())))
+
+    (defun docs (n) (build n (lambda (i) (hash-map "_id" i "half" (/ i 2.0)))))
+
+    ;; The type of `field` in the document `id`, as the server names it.
+    (defun server-type (c id field type)
+      (= 1 (mongo:count c (hash-map "_id" id field (hash-map "$type" type)))))
+
+    ;; ---- E1 ----
+    (defun test-connection ()
+      (let ((c (mongo:connect uri)))
+        (assert-equal #t (mongo:ping c))
+        (assert-equal #f (mongo:last-error c))
+        (assert-equal #t (mongo:close! c))
+        (assert-equal #f (mongo:close! c))
+        (assert-equal 'mongo:closed (category (lambda () (mongo:ping c))))
+        (assert-equal "mongo:ping: mongo:closed: the client is closed, or was never open"
+                      (mongo:last-error))
+        (assert-equal 'mongo:closed
+                      (category (lambda () (mongo:find (mongo:collection c db "x")))))))
+
+    (defun test-with-client ()
+      (let ((seen #f))
+        (assert-equal 7 (mongo:with-client uri (lambda (c) (set! seen c) (mongo:ping c) 7)))
+        (assert-equal 'mongo:closed (category (lambda () (mongo:ping seen))))
+        (assert-equal 'runtime.user-error
+                      (category (lambda ()
+                                  (mongo:with-client uri
+                                    (lambda (c) (set! seen c) (error "boom"))))))
+        (assert-equal 'mongo:closed (category (lambda () (mongo:ping seen))))))
+
+    (defun test-unreachable ()
+      (let ((c (mongo:connect "mongodb://user:hunter2@127.0.0.1:1"
+                              '((server-selection-timeout-ms . 200)))))
+        (assert-equal 'mongo:connection (category (lambda () (mongo:ping c))))
+        (mongo:close! c)))
+
+    ;; ("mongodb://" rest)
+    (defun split-uri (text)
+      (list (substring text 0 10) (substring text 10 (string-length text))))
+
+    ;; A server without this user refuses it, and the error keeps the password out.
+    (defun test-login ()
+      (let* ((hosts (car (cdr (split-uri uri))))
+             (c (mongo:connect (string-append "mongodb://nobody:hunter2@" hosts))))
+        (assert-equal 'mongo:auth (category (lambda () (mongo:ping c))))
+        (mongo:close! c)))
+
+    ;; ---- E2 ----
+    (defun test-types ()
+      (let* ((c (coll "types"))
+             (oid (mongo:oid "66e0c4a1f2b3c4d5e6f70819"))
+             (doc (hash-map
+                    "_id" oid "int" 5 "big" 9007199254740993 "whole" 2.0 "pi" 3.25
+                    "text" "hé" "empty" "" "yes" #t "no" #f "null" '()
+                    "date" (mongo:date 1765843200123) "dec" (mongo:decimal "1.10")
+                    "bin" (mongo:binary (vector-ref oid 1) 4) "ts" (mongo:timestamp 1 2)
+                    "re" (mongo:regex "^a" "i") "arr" (vector 1 (vector) (hash-map))
+                    "doc" (hash-map "nested" (hash-map "x" 1))
+                    "other" (vector 'mongo:other "{ \"$minKey\" : 1 }"))))
+        (assert-equal oid (mongo:insert-one! c doc))
+        (assert-equal doc (mongo:find-one c (hash-map "_id" oid)))
+        (assert-true (server-type c oid "whole" "double"))
+        (assert-true (server-type c oid "int" "int"))
+        (assert-true (server-type c oid "big" "long"))
+        (assert-true (server-type c oid "dec" "decimal"))
+        (assert-equal "1.10" (mongo:decimal->string
+                               (hash-map-ref (mongo:find-one c (hash-map "_id" oid)) "dec")))
+        ;; A document without an _id gets a new ObjectId, made now.
+        (let ((id (mongo:insert-one! c (hash-map "n" 1))))
+          (assert-true (mongo:oid? id))
+          (assert-equal 24 (string-length (mongo:oid->string id)))
+          (assert-true (< (abs (- (time:now-ms) (mongo:oid-timestamp id))) 60000)))))
+
+    (defun test-order ()
+      (let ((c (coll "order"))
+            (doc '(("_id" . 1) ("z" . 1) ("a" . (("y" . 2) ("b" . 3))))))
+        (mongo:insert-one! c doc)
+        (assert-equal (list doc) (mongo:find c '() '((ordered . #t))))
+        (assert-equal 'mongo:ambiguous-order
+                      (category (lambda ()
+                                  (mongo:find c '() (list (cons 'sort (hash-map "a" 1 "z" 1)))))))
+        (assert-equal 'mongo:ambiguous-order
+                      (category (lambda ()
+                                  (mongo:command client db (hash-map "count" "order" "limit" 1)))))))
+
+    ;; ---- E3 ----
+    (defun test-batches ()
+      (let ((c (coll "many")))
+        (assert-equal 10000 (vector-length (mongo:insert-many! c (docs 10000))))
+        (let* ((cursor (mongo:cursor c '() '((batch-size . 500) (sort . (("_id" . 1))))))
+               (sizes (letrec ((loop (lambda (acc)
+                                       (let ((batch (mongo:cursor-next cursor)))
+                                         (if batch (loop (cons (vector-length batch) acc)) acc)))))
+                        (loop '()))))
+          (assert-equal (build 20 (lambda (i) 500)) sizes)
+          (assert-equal 'mongo:closed (category (lambda () (mongo:cursor-next cursor))))
+          (assert-equal #t (mongo:cursor-close! cursor)))
+        ;; A last batch that is not full, then the end.
+        (let ((cursor (mongo:cursor c (hash-map "_id" (hash-map "$lte" 5)))))
+          (assert-equal 3 (vector-length (mongo:cursor-next cursor 3)))
+          (assert-equal 2 (vector-length (mongo:cursor-next cursor 3)))
+          (assert-equal #f (mongo:cursor-next cursor 3)))
+        (assert-equal (docs 2500)
+                      (mongo:find c (hash-map "_id" (hash-map "$lte" 2500)) '((sort . (("_id" . 1))))))
+        (let ((sum 0))
+          (mongo:cursor-for-each (lambda (d) (set! sum (+ sum (hash-map-ref d "_id"))))
+                                 (mongo:cursor c '() '((batch-size . 999))))
+          (assert-equal 50005000 sum))
+        (assert-equal 10000 (mongo:count c '()))
+        (assert-equal 10000 (mongo:estimated-count c))
+        (assert-equal 10 (mongo:count c (hash-map "_id" (hash-map "$gt" 9990))))
+        (assert-equal '() (mongo:find c (hash-map "_id" -1)))
+        (assert-equal #f (mongo:find-one c (hash-map "_id" -1)))
+        (assert-equal (hash-map "half" 1.5)
+                      (mongo:find-one c (hash-map "_id" 3)
+                                      (list (cons 'projection (hash-map "_id" 0 "half" 1)))))))
+
+    (defun test-for-each-error ()
+      (let* ((c (mongo:connect uri '((max-pool-size . 1) (wait-queue-timeout-ms . 200))))
+             (many (mongo:collection c db "many")))
+        ;; The only connection comes back, so the client still works.
+        (assert-equal 'runtime.user-error
+                      (category (lambda ()
+                                  (mongo:cursor-for-each (lambda (d) (error "boom"))
+                                                         (mongo:cursor many '())))))
+        (assert-equal #t (mongo:ping c))
+        ;; The query fails on the server, at the first read.
+        (assert-equal 'mongo:server
+                      (category (lambda () (mongo:find many (hash-map "$nope" 1)))))
+        (assert-equal #t (mongo:ping c))
+        (mongo:close! c)))
+
+    ;; ---- E4 ----
+    (defun result (matched modified upserted)
+      (hash-map "matched" matched "modified" modified "upsertedId" upserted))
+
+    (defun test-updates ()
+      (let ((c (coll "updates"))
+            (set-x (lambda (x) (hash-map "$set" (hash-map "x" x)))))
+        (mongo:insert-many! c (docs 10))
+        (assert-equal (result 1 1 #f) (mongo:update-one! c (hash-map "_id" 1) (set-x 1)))
+        (assert-equal (result 1 0 #f) (mongo:update-one! c (hash-map "_id" 1) (set-x 1)))
+        (assert-equal (result 0 0 #f) (mongo:update-one! c (hash-map "_id" 99) (set-x 1)))
+        (assert-equal (result 10 9 #f) (mongo:update-many! c (hash-map) (set-x 1)))
+        (assert-equal 10 (mongo:count c (hash-map "x" 1)))
+        (assert-equal (result 0 0 99)
+                      (mongo:update-one! c (hash-map "_id" 99) (set-x 5) '((upsert . #t))))
+        (assert-equal (result 1 1 #f)
+                      (mongo:replace-one! c (hash-map "_id" 2) (hash-map "only" "this")))
+        (assert-equal (hash-map "_id" 2 "only" "this") (mongo:find-one c (hash-map "_id" 2)))
+        ;; A pipeline update
+        (assert-equal (result 1 1 #f)
+                      (mongo:update-one! c (hash-map "_id" 3)
+                                         (vector (hash-map "$set" (hash-map "y" "$_id")))))
+        (assert-equal 3 (hash-map-ref (mongo:find-one c (hash-map "_id" 3)) "y"))
+        (assert-equal 1 (mongo:delete-one! c (hash-map "x" 1)))
+        (assert-equal 0 (mongo:delete-one! c (hash-map "x" -1)))
+        (assert-equal 8 (mongo:delete-many! c (hash-map "x" 1)))
+        ;; '() would be everything, so it is refused
+        (assert-equal 'mongo:invalid-value (category (lambda () (mongo:delete-many! c '()))))
+        (assert-equal 'mongo:invalid-value
+                      (category (lambda () (mongo:update-many! c '() (set-x 1)))))
+        (assert-equal 2 (mongo:count c '()))
+        (assert-equal 2 (mongo:delete-many! c (hash-map)))
+        (assert-equal 'mongo:invalid-value
+                      (category (lambda () (mongo:update-one! c (hash-map) (hash-map "x" 1)))))
+        (assert-equal #t (mongo:drop-collection! c))
+        (assert-equal #t (mongo:drop-collection! c))))
+
+    (defun test-errors ()
+      (let ((c (coll "errors")))
+        (mongo:insert-one! c (hash-map "_id" 1))
+        (assert-equal 'mongo:duplicate-key
+                      (category (lambda ()
+                                  (mongo:insert-many! c (list (hash-map "_id" 5) (hash-map "_id" 1))))))
+        ;; The category can be caught by name
+        (assert-true (pair? (catch 'mongo:duplicate-key (mongo:insert-one! c (hash-map "_id" 1)))))
+        (assert-equal "mongo:insert: mongo:invalid-value: document 1.px[0]: cannot store a procedure"
+                      (message (lambda ()
+                                 (mongo:insert-many! c (list (hash-map)
+                                                             (hash-map "px" (vector car)))))))
+        (assert-equal 'mongo:invalid-value (category (lambda () (mongo:insert-many! c '()))))
+        (assert-equal 'mongo:invalid-value
+                      (category (lambda () (mongo:find c '() '((limt . 1))))))
+        (assert-equal 2 (mongo:count c '()))
+        (assert-equal 'mongo:server
+                      (category (lambda () (mongo:command client db '((noSuchCommand . 1))))))))
+
+    ;; ---- E10 ----
+    (defun test-shared-client ()
+      (let ((me (self))
+            (c (coll "shared")))
+        (for-each
+          (lambda (who)
+            (spawn (lambda ()
+                     (letrec ((loop (lambda (i)
+                                      (if (< i 1000)
+                                          (begin
+                                            (mongo:insert-one! c (hash-map "who" who "i" i))
+                                            (loop (+ i 1)))
+                                          #t))))
+                       (loop 0)
+                       (send me (list 'done who))))))
+          '(1 2))
+        (assert-equal 'done (car (receive-after 120000)))
+        (assert-equal 'done (car (receive-after 120000)))
+        (assert-equal 2000 (mongo:count c '()))
+        (assert-equal 1000 (mongo:count c (hash-map "who" 2)))))
+
+    ;; ---- E11 ----
+    (defun test-cursor-limits ()
+      (let* ((c (mongo:connect uri '((max-pool-size . 2) (wait-queue-timeout-ms . 300))))
+             (many (mongo:collection c db "many"))
+             (me (self))
+             (first (mongo:cursor many '()))
+             (second (mongo:cursor many '())))
+        (mongo:cursor-next first 1)
+        (assert-equal 'mongo:pool-exhausted (category (lambda () (mongo:ping c))))
+        (spawn (lambda () (send me (category (lambda () (mongo:cursor-next first 1))))))
+        (assert-equal 'mongo:wrong-actor (receive-after 10000))
+        (spawn (lambda () (send me (category (lambda () (mongo:cursor-close! first))))))
+        (assert-equal 'mongo:wrong-actor (receive-after 10000))
+        (mongo:cursor-close! second)
+        (assert-equal #t (mongo:ping c))
+        ;; Closing the client closes the cursor
+        (mongo:close! c)
+        (assert-equal 'mongo:closed (category (lambda () (mongo:cursor-next first 1))))))
+
+    ;; ---- E15 ----
+    (defun test-exact-types ()
+      (let ((c (coll "exact"))
+            (id (hash-map "_id" 1)))
+        (mongo:insert-one! c (hash-map "_id" 1 "n" (mongo:int64 5)))
+        (assert-equal 5 (hash-map-ref (mongo:find-one c id) "n"))
+        (let ((doc (mongo:find-one c id '((exact-types . #t)))))
+          (assert-equal (mongo:int64 5) (hash-map-ref doc "n"))
+          (mongo:replace-one! c id doc)
+          (assert-true (server-type c 1 "n" "long")))
+        (mongo:replace-one! c id (mongo:find-one c id))
+        (assert-true (server-type c 1 "n" "int"))))
+
+    ;; ---- E5, E6 ----
+    (defun test-indexes ()
+      (let ((c (coll "indexes")))
+        (assert-equal "sym_1_px_-1" (mongo:create-index! c '(("sym" . 1) ("px" . -1))))
+        (assert-equal "sym_1_px_-1" (mongo:create-index! c '(("sym" . 1) ("px" . -1))))
+        (assert-equal "one" (mongo:create-index! c '(("key" . 1)) '((unique . #t) (name . "one"))))
+        (assert-equal 'mongo:ambiguous-order
+                      (category (lambda () (mongo:create-index! c (hash-map "a" 1 "b" 1)))))
+        (mongo:insert-one! c (hash-map "key" 1))
+        (assert-equal 'mongo:duplicate-key
+                      (category (lambda () (mongo:insert-one! c (hash-map "key" 1)))))
+        (assert-equal #t (mongo:drop-index! c "one"))
+        (assert-true (mongo:oid? (mongo:insert-one! c (hash-map "key" 1))))
+        (assert-equal 'mongo:invalid-value (category (lambda () (mongo:drop-index! c "*"))))
+        (assert-true (pair? (member "indexes" (mongo:list-collections client db))))
+        (assert-true (pair? (member db (mongo:list-databases client))))))
+
+    (defun test-sort ()
+      (let ((c (coll "sort")))
+        (mongo:insert-many! c '((("_id" . 1) ("z" . 1) ("a" . 1)) (("_id" . 2) ("z" . 2) ("a" . 1))
+                                (("_id" . 3) ("z" . 1) ("a" . 2))))
+        (let ((ids (lambda (docs) (map (lambda (d) (hash-map-ref d "_id")) docs))))
+          (assert-equal '(3 1 2) (ids (mongo:find c '() '((sort . (("z" . 1) ("a" . -1)))))))
+          (assert-equal '(2 3 1)
+                        (ids (mongo:aggregate c (list (hash-map "$sort" '(("z" . -1) ("a" . -1)))))))
+          (assert-equal 'mongo:ambiguous-order
+                        (category (lambda ()
+                                    (mongo:aggregate c (list (hash-map "$sort" (hash-map "z" 1 "a" 1))))))))))
+
+    ;; ---- E7 ----
+    (defun test-aggregate ()
+      (let ((c (coll "groups")))
+        (mongo:insert-many! c (build 100 (lambda (i) (hash-map "sym" (if (= 0 (modulo i 4)) "NQ" "ES")
+                                                              "qty" i))))
+        (let ((stages (list (hash-map "$group" (hash-map "_id" "$sym" "n" (hash-map "$sum" 1)
+                                                         "qty" (hash-map "$sum" "$qty")))
+                            (hash-map "$sort" (hash-map "_id" 1))))
+              (groups (list (hash-map "_id" "ES" "n" 75 "qty" 3750)
+                            (hash-map "_id" "NQ" "n" 25 "qty" 1300))))
+          (assert-equal groups (mongo:aggregate c stages))
+          (assert-equal groups (mongo:aggregate c (list (car stages) (car (cdr stages))) '((batch-size . 1))))
+          ;; $out gives no documents, but runs
+          (assert-equal '() (mongo:aggregate c (list (car stages) (hash-map "$out" "totals"))))
+          (assert-equal 2 (mongo:count (coll "totals") '())))
+        (assert-equal 100 (length (mongo:aggregate c '())))
+        (assert-equal 'mongo:server
+                      (category (lambda () (mongo:aggregate c (list (hash-map "$nope" 1))))))
+        (assert-equal '("ES" "NQ") (mongo:distinct c "sym"))
+        (assert-equal '("ES") (mongo:distinct c "sym" (hash-map "qty" 3)))
+        (assert-equal '() (mongo:distinct c "nope"))))
+
+    ;; ---- E8 ----
+    (defun test-bulk ()
+      (let ((c (coll "bulk"))
+            (set-x (lambda (x) (hash-map "$set" (hash-map "x" x)))))
+        (assert-equal
+          (hash-map "inserted" 3 "matched" 4 "modified" 4 "deleted" 2 "upserted" 1
+                    "upsertedIds" (hash-map 6 9))
+          (mongo:bulk-write! c
+            (vector (list 'insert-one (hash-map "_id" 1))
+                    (list 'insert-one (hash-map "_id" 2))
+                    (list 'insert-one (hash-map "_id" 3))
+                    (list 'update-one (hash-map "_id" 1) (set-x 1))
+                    (list 'update-many (hash-map "_id" (hash-map "$lte" 2)) (set-x 2))
+                    (list 'replace-one (hash-map "_id" 3) (hash-map "y" 1))
+                    (list 'update-one (hash-map "_id" 9) (set-x 9) '((upsert . #t)))
+                    (list 'delete-one (hash-map "_id" 1))
+                    (list 'delete-many (hash-map "y" 1)))))
+        (let ((failing (list (list 'insert-one (hash-map "_id" 10))
+                             (list 'insert-one (hash-map "_id" 2))
+                             (list 'insert-one (hash-map "_id" 11)))))
+          (let ((error (catch 'mongo:duplicate-key (mongo:bulk-write! c failing))))
+            (assert-equal 'runtime-error (car error)))
+          (assert-equal 1 (mongo:count c (hash-map "_id" 10)))
+          (assert-equal 0 (mongo:count c (hash-map "_id" 11)))
+          (mongo:delete-one! c (hash-map "_id" 10))
+          (assert-equal 'mongo:duplicate-key
+                        (category (lambda () (mongo:bulk-write! c failing '((ordered . #f))))))
+          (assert-equal 1 (mongo:count c (hash-map "_id" 11))))
+        (assert-equal 'mongo:invalid-value (category (lambda () (mongo:bulk-write! c '()))))
+        (for-each
+          (lambda (operation)
+            (assert-equal 'mongo:invalid-value
+                          (category (lambda () (mongo:bulk-write! c (list operation))))))
+          (list 7 '() '(nope) '(insert-one) (list 'delete-many '()) (list 'update-one (hash-map))
+                (list 'update-one (hash-map) (hash-map "x" 1))
+                (list 'delete-one (hash-map) '((upsert . #t)))))))
+
+    ;; ---- E9 ----
+    (defun test-transactions ()
+      (let ((c (coll "txn"))
+            (in (lambda (session) (list (cons 'session session)))))
+        (mongo:insert-one! c (hash-map "_id" 0 "n" 0))
+        (assert-equal 'result
+          (mongo:with-transaction client
+            (lambda (s)
+              (mongo:insert-one! c (hash-map "_id" 1) (in s))
+              ;; Seen inside, not outside
+              (assert-equal 2 (mongo:count c '() (in s)))
+              (assert-equal 1 (mongo:count c '()))
+              (mongo:bulk-write! c (list (list 'insert-one (hash-map "_id" 2))) (in s))
+              'result)))
+        (assert-equal 3 (mongo:count c '()))
+        ;; An error undoes it, and keeps its category
+        (assert-equal 'runtime.user-error
+          (category (lambda ()
+                      (mongo:with-transaction client
+                        (lambda (s) (mongo:delete-many! c (hash-map) (in s)) (error "boom"))))))
+        (assert-equal 'mongo:duplicate-key
+          (category (lambda ()
+                      (mongo:with-transaction client
+                        (lambda (s)
+                          (mongo:insert-one! c (hash-map "_id" 5) (in s))
+                          (mongo:insert-one! c (hash-map "_id" 1) (in s)))))))
+        (assert-equal 3 (mongo:count c '()))
+        ;; Two actors that add to one document: each conflict runs again
+        (let ((me (self)))
+          (for-each
+            (lambda (who)
+              (spawn (lambda ()
+                       (send me
+                         (category
+                           (lambda ()
+                             (letrec ((loop (lambda (i)
+                                        (if (= i 50)
+                                            'done
+                                            (begin
+                                              (mongo:with-transaction client
+                                                (lambda (s)
+                                                  (let ((n (hash-map-ref
+                                                             (mongo:find-one c (hash-map "_id" 0) (in s)) "n")))
+                                                    (mongo:update-one! c (hash-map "_id" 0)
+                                                      (hash-map "$set" (hash-map "n" (+ n 1))) (in s)))))
+                                              (loop (+ i 1)))))))
+                               (loop 0))))))))
+            '(1 2))
+          (assert-equal 'done (receive-after 60000))
+          (assert-equal 'done (receive-after 60000))
+          (assert-equal 100 (hash-map-ref (mongo:find-one c (hash-map "_id" 0)) "n")))
+        ;; It gives up in the end
+        (mongo:with-transaction client
+          (lambda (s)
+            (mongo:update-one! c (hash-map "_id" 0) (hash-map "$inc" (hash-map "n" 1)) (in s))
+            (assert-equal 'mongo:write-conflict
+              (category (lambda ()
+                          (mongo:with-transaction client
+                            (lambda (s2)
+                              (mongo:update-one! c (hash-map "_id" 0)
+                                (hash-map "$inc" (hash-map "n" 1)) (in s2)))
+                            '((timeout-ms . 300))))))))
+        (assert-equal 101 (hash-map-ref (mongo:find-one c (hash-map "_id" 0)) "n"))
+        (assert-equal 'mongo:invalid-value
+          (category (lambda () (mongo:with-transaction client (lambda (s) 1)
+                                 (list (cons 'read-concern "majority"))))))))
+
+    (defun test-sessions ()
+      (let ((small (mongo:connect uri '((max-pool-size . 2) (wait-queue-timeout-ms . 300))))
+            (me (self))
+            (kept #f))
+        (let ((many (mongo:collection small db "many")))
+          (mongo:with-session small
+            (lambda (s)
+              (let ((in (list (cons 'session s) '(batch-size . 10))))
+                (set! kept s)
+                ;; Both cursors share the session's connection
+                (let ((a (mongo:cursor many '() in)) (b (mongo:cursor many '() in)))
+                  (assert-equal 10 (vector-length (mongo:cursor-next a)))
+                  (assert-equal 10 (vector-length (mongo:cursor-next b)))
+                  (assert-equal #t (mongo:ping small))
+                  (spawn (lambda () (send me (category (lambda () (mongo:find many '() in))))))
+                  (assert-equal 'mongo:wrong-actor (receive-after 10000))
+                  (assert-equal 'mongo:invalid-value
+                    (category (lambda () (mongo:find (coll "many") '() in))))
+                  (set! kept (cons s a))))))
+          (assert-equal 'mongo:closed (category (lambda () (mongo:cursor-next (cdr kept)))))
+          (assert-equal 'mongo:closed
+            (category (lambda () (mongo:find many '() (list (cons 'session (car kept))))))))
+        ;; Closing the client inside is an orderly end
+        (mongo:with-session small (lambda (s) (mongo:close! small)))))
+
+    ;; ---- E12 ----
+    (defun test-columns ()
+      (let ((c (coll "columns")))
+        (mongo:insert-many! c
+          (list (hash-map "_id" 1 "px" 1 "qty" 5 "sym" "ES" "at" (mongo:date 1000) "any" 1
+                          "fill" (hash-map "px" 0.5) "fills" (vector (hash-map "px" 7 "id" 1)))
+                (hash-map "_id" 2 "px" 2.5 "qty" (mongo:int64 9007199254740993) "sym" '() "any" 2.0
+                          "at" (mongo:date 2000) "fills" (vector))
+                (hash-map "_id" 3 "px" 3 "sym" "NQ" "any" (hash-map "b" #t) "fill" (hash-map))))
+        (assert-equal
+          (list (list "px" 'double (vector 1.0 2.5 3.0))
+                (list "qty" 'int (vector 5 9007199254740993 #f))
+                (list "sym" 'string (vector "ES" #f "NQ"))
+                (list "at" 'date (vector 1000 2000 #f))
+                (list "any" 'string (vector "1.0" "2.0" "{ \"b\" : true }"))
+                (list "fill.px" 'double (vector 0.5 #f #f))
+                (list "fills.0.px" 'int (vector 7 #f #f))
+                (list "none" 'string (vector #f #f #f)))
+          (mongo:find-columns c '() '("px" "qty" "sym" "at" "any" "fill.px" "fills.0.px" "none")
+                              '((sort . (("_id" . 1))))))
+        (assert-equal (list (list "_id" 'int (vector 3)) (list "fill" 'string (vector "{ }")) (list "fill.px" 'string (vector #f)))
+                      (mongo:find-columns c (hash-map "_id" 3) (vector "_id" "fill" "fill.px")))
+        (assert-equal (list (list "px" 'string (vector)))
+                      (mongo:find-columns c (hash-map "_id" -1) '("px")))
+        (assert-equal 'mongo:invalid-value (category (lambda () (mongo:find-columns c '() '()))))
+        (assert-equal 'mongo:server
+                      (category (lambda () (mongo:find-columns c (hash-map "$nope" 1) '("px")))))))
+
+    ;; ---- E13 ----
+    ;; A filter that takes 50 ms for each document. $where is not allowed in
+    ;; aggregations.
+    (defun slow ()
+      (hash-map "$expr"
+        (hash-map "$function" (hash-map "body" "function() { sleep(50); return true; }"
+                                        "args" (vector) "lang" "js"))))
+    (defun test-time-limit ()
+      (assert-equal 'mongo:timeout
+                    (category (lambda () (mongo:find (coll "many") (slow) '((max-time-ms . 100))))))
+      (assert-equal 'mongo:timeout
+                    (category (lambda () (mongo:count (coll "many") (slow) '((max-time-ms . 100)))))))
+
+    ;; ---- E14 ----
+    (defun test-cancel ()
+      (let* ((c (mongo:connect uri '((max-pool-size . 2) (wait-queue-timeout-ms . 5000))))
+             (many (mongo:collection c db "many"))
+             (held (mongo:cursor many '()))
+             (me (self))
+             (token (mongo:cancel-token c)))
+        (mongo:cursor-next held 1)
+        (spawn (lambda ()
+                 (send me 'started)
+                 (send me (category (lambda ()
+                                      (mongo:aggregate many (list (hash-map "$match" (slow)))
+                                                       (list (cons 'cancel token))))))))
+        (assert-equal 'started (receive-after 10000))
+        (time:sleep-ms 500)
+        ;; Both connections are in use now
+        (let ((start (time:monotonic-ms)))
+          (assert-equal #t (mongo:cancel! token))
+          (assert-equal 'mongo:cancelled (receive-after 10000))
+          (assert-true (< (- (time:monotonic-ms) start) 2000)))
+        (assert-equal 'mongo:cancelled
+                      (category (lambda () (mongo:count many '() (list (cons 'cancel token))))))
+        (assert-equal #t (mongo:cancel! token))
+        (assert-equal 10000 (mongo:count many '()))
+        ;; A cursor between two reads
+        (let* ((other (mongo:cancel-token c))
+               (cursor (mongo:cursor many '() (list (cons 'cancel other) '(batch-size . 10)))))
+          (assert-equal 10 (vector-length (mongo:cursor-next cursor)))
+          (assert-equal #t (mongo:cancel! other))
+          (assert-equal 'mongo:cancelled (category (lambda () (mongo:cursor-next cursor)))))
+        ;; In a transaction, what was written is undone
+        (let ((t (mongo:cancel-token c)) (written (mongo:collection c db "cancelled")))
+          (mongo:insert-one! written (hash-map "_id" 0))
+          (mongo:cursor-close! held)
+          (spawn (lambda () (time:sleep-ms 500) (send me (mongo:cancel! t))))
+          (assert-equal 'mongo:cancelled
+            (category (lambda ()
+                        (mongo:with-transaction c
+                          (lambda (s)
+                            (mongo:insert-one! written (hash-map "_id" 1) (list (cons 'session s)))
+                            (mongo:find many (slow) (list (cons 'session s) (cons 'cancel t))))))))
+          (assert-equal #t (receive-after 10000))
+          (assert-equal 1 (mongo:count written '())))
+        (assert-equal 'mongo:invalid-value
+                      (category (lambda () (mongo:find (coll "many") '() (list (cons 'cancel token))))))
+        (mongo:close! c)
+        (assert-equal 'mongo:closed (category (lambda () (mongo:cancel! token))))))
+
+    (define suite
+      (make-group
+        "db.mongodb live"
+        (list
+          (make-test "E1 connect, ping, close" test-connection)
+          (make-test "E1 with-client closes" test-with-client)
+          (make-test "an unreachable server is a connection error" test-unreachable)
+          (make-test "a refused login is an auth error" test-login)
+          (make-test "E2 every type round-trips" test-types)
+          (make-test "key order" test-order)
+          (make-test "E3 10 000 documents in batches" test-batches)
+          (make-test "errors give the connection back" test-for-each-error)
+          (make-test "E4 update, replace, delete" test-updates)
+          (make-test "error categories" test-errors)
+          (make-test "E10 two actors share a client" test-shared-client)
+          (make-test "E11 cursor owner and pool limit" test-cursor-limits)
+          (make-test "E15 exact-types keeps int64" test-exact-types)
+          (make-test "E5 indexes and names" test-indexes)
+          (make-test "E6 sort by two keys" test-sort)
+          (make-test "E7 aggregate and distinct" test-aggregate)
+          (make-test "E8 bulk write" test-bulk)
+          (make-test "E9 transactions" test-transactions)
+          (make-test "sessions" test-sessions)
+          (make-test "E12 columns" test-columns)
+          (make-test "E13 time limits" test-time-limit)
+          (make-test "E14 cancel" test-cancel))))
+
+    (print-tap (run suite))
+    (mongo:command client db '((dropDatabase . 1)))
+    ;; The client is left open: a program must be able to exit without closing.
+    (println "finished")))

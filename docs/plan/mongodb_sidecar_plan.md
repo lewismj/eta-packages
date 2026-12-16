@@ -2,7 +2,8 @@
 
 [Back to README](../../README.md)
 
-> **Status.** Proposed; nothing is built yet. Updated 2026-12-15 for the
+> **Status.** M0 to M3 are done (2026-12-16), except for publishing 0.1.0
+> (§10). Written for the
 > separate `eta-packages` repository and the Eta 0.4 SDK. This plan covers
 > a MongoDB client for Eta, shipped as the native sidecar package
 > `eta-mongodb` with the module `db.mongodb`. An implementer should be able
@@ -13,12 +14,12 @@
 > version of this plan passed them as JSON text. §5.2 says why that was
 > dropped.
 >
-> **Releases.** 0.1.0 is connect, CRUD, cursors, aggregation, indexes and
-> raw commands. 0.2.0 adds bulk writes, transactions, cancellation and
-> `find-columns` (§10).
+> **Releases.** There is one first release, 0.1.0, after M3: connect, CRUD,
+> cursors, aggregation, indexes, raw commands, bulk writes, transactions,
+> cancellation and column reads. Nothing is published before that.
 >
 > **Known problems.** §11 gives each one its cause, the chosen solution and
-> where it lands. Three of them are best fixed in Eta itself. 0.1.0 does not
+> where it lands. Two of those still open are best fixed in Eta itself. 0.1.0 does not
 > wait for those fixes.
 
 ---
@@ -29,8 +30,7 @@
 
 1. Give Eta programs a MongoDB client as `(import db.mongodb)`. It
    covers connecting, CRUD, queries with cursors, aggregation, indexes
-   and raw commands (0.1.0), then bulk writes and multi-document
-   transactions (0.2.0).
+   raw commands, bulk writes and multi-document transactions.
 2. Ship it as a **sidecar native package**, like `eta-duckdb` and
    `eta-http`. It needs no change to Eta, though it benefits from the Eta
    fixes proposed in §11.2.
@@ -46,7 +46,7 @@
    integers. Integer width is kept when a read asks for it (§6.3).
 6. Make handles safe to use from actors. A client handle can be passed
    to any actor VM in the process and used there concurrently.
-7. Provide a column-shaped read, `mongo:find-columns` (0.2.0), for
+7. Provide a column-shaped read, `mongo:find-columns`, for
    analysis work. It returns the same shape as `duckdb:query-columns`, so
    the results feed `std.stats`, `std.linalg` and `std.chart` directly.
 
@@ -80,18 +80,19 @@ Paths starting `src/`, `tests/`, `examples/` or `libs/` are inside
 | Extension entry | `src/eta/mongodb/mongodb_extension.cpp` | NEW |
 | Metadata (ids, versions) | `src/eta/mongodb/mongodb_metadata.h` | NEW |
 | Primitive bindings | `src/eta/mongodb/mongodb_primitives.{h,cpp}` | NEW |
-| Client/cursor registry (sessions in 0.2.0) | `src/eta/mongodb/mongodb_registry.{h,cpp}` | NEW |
-| BSON ⇄ Eta value codec | `src/eta/mongodb/mongodb_bson.{h,cpp}` | NEW |
+| Client/cursor registry (and sessions in M3) | `src/eta/mongodb/mongodb_registry.{h,cpp}` | NEW |
+| BSON ⇄ Eta value codec | `src/eta/mongodb/mongodb_bson.{h,cpp}`, `mongodb_value_builder.h` | NEW |
+| Option names and checks | `src/eta/mongodb/mongodb_options.{h,cpp}` | NEW |
+| Error categories, redaction, logging | `src/eta/mongodb/mongodb_error.{h,cpp}` | NEW |
 | Eta module | `src/db/mongodb.eta` | NEW |
 | Built sidecars (not committed) | `libs/{amd64,arm64}/` | BUILD OUTPUT |
 | Eta tests | `tests/eta/mongodb_*.test.eta` + `run_mongodb_eta_smoke.cmake` | NEW |
-| C++ unit tests | `tests/unit/mongodb_bson_tests.cpp`, `mongodb_registry_tests.cpp` | NEW |
+| C++ unit tests | `tests/unit/mongodb_extension_tests.cpp` (M0), `mongodb_bson_tests.cpp`, `mongodb_registry_tests.cpp` | NEW |
 | Example | `examples/mongodb-trades.eta` | NEW |
 | Package README | `db/mongodb/README.md` | NEW |
 | Reference | `docs/mongodb.md` | NEW |
 | Top-level build | `CMakeLists.txt`: `ETA_PACKAGES_MONGODB` option | EDIT |
 | Release script | `scripts/release-package.cmake`: `mongodb` → `db/mongodb` | EDIT |
-| CI | `.github/workflows/ci.yml`: MongoDB container | EDIT |
 | Repository README | package table, build options, layout | EDIT |
 
 This package changes nothing in the Eta repository; the fixes in §11.2 are
@@ -173,14 +174,27 @@ The sidecar links `mongoc::static`, so a release ships it as one file, as
 `eta-http` does with libcurl. The driver is always built from the pinned
 sources, as DuckDB is, so every build has the same driver.
 
-The option names above were read from the 2.6.1 sources. SASLprep uses
-`utf8proc`, bundled with the driver, so ICU is not needed. Nothing has
-been built yet. M0 still has to confirm:
+SASLprep uses `utf8proc`, bundled with the driver, so ICU is not needed.
 
-1. The driver configures and builds through `FetchContent`, from a shallow
-   clone, with MSVC and GCC.
-2. `mongodb+srv://` links and resolves through the platform DNS library
-   on Windows and Linux, with no extra dependency to ship.
+**M0 results (2026-12-16, Eta 0.4.2):**
+
+| Question | Result |
+| --- | --- |
+| Builds through `FetchContent` from a shallow clone? | Yes, with MSVC 14.52 on Windows, and Clang 19 and GCC 13.4 on Ubuntu 22.04 |
+| Does `mongodb+srv://` do DNS lookups? | Yes, on both. A unit test checks it |
+| Anything extra to ship? | No. Windows uses only system DLLs and the VC++ runtime. Linux uses the system's `libssl.so.3`, `libcrypto.so.3` and `libresolv` |
+| Sidecar size | 0.7 MB on Windows, 1.5 MB on Linux. It will grow as M1 uses more of the driver |
+
+Found and handled on the way:
+
+1. The driver adds its own CTest tests unless `BUILD_TESTING` is off.
+   `FetchMongoC.cmake` turns it off for the driver only.
+2. By default a Linux sidecar records the build machine's SDK folder as its
+   library search path. The build removes it.
+3. The Linux sidecar exported about 900 driver symbols. The build now keeps
+   them private.
+
+TLS and SCRAM are built in, but no connection has been made yet. That is M1.
 
 ---
 
@@ -196,7 +210,7 @@ been built yet. M0 still has to confirm:
    (`std.actor`, `pool:*`). Ids are never reused within a process, so
    a stale id fails cleanly with `mongo:closed`. The registry mutex is
    held only to look an id up, never across a network call.
-3. **Cursors** (and in 0.2.0, sessions) have their own registries. A
+3. **Cursors** (and in M3, sessions) have their own registries. A
    cursor holds its client (popped from the pool) until the cursor is
    exhausted or closed, because getMore must go to the same server.
 4. **A cursor belongs to the Eta runtime that opened it, not to a
@@ -231,7 +245,7 @@ been built yet. M0 still has to confirm:
    keep running. Every operation honours the timeouts in the URI and
    options (`serverSelectionTimeoutMS`, `socketTimeoutMS`, `maxTimeMS`).
    These are the upper bound on any wait.
-9. **Cancelling (0.2.0).** `(mongo:cancel-token client)` returns a numeric
+9. **Cancelling (M3).** `(mongo:cancel-token client)` returns a numeric
    token, which can be sent between actors. Any operation accepts it as the
    option `'(cancel . token)`, and any actor can call
    `(mongo:cancel! token)`.
@@ -296,14 +310,17 @@ primitives = [
   "%mongo-index-drop/4",
   "%mongo-collection-drop/3",
   "%mongo-last-error/1",
+  "%mongo-oid-new/0",
   "%mongo-oid-parse/1",
   "%mongo-oid->string/1",
+  "%mongo-oid-timestamp/1",
   "%mongo-decimal-parse/1",
   "%mongo-decimal->string/1",
 ]
-# 0.2.0 adds: %mongo-bulk-write/5, %mongo-session-start/2,
-# %mongo-session-end!/1, %mongo-txn-start!/2, %mongo-txn-commit!/1,
-# %mongo-txn-abort!/1, %mongo-cancel-token/1, %mongo-cancel!/1.
+# M3 adds: %mongo-bulk-write/5, %mongo-find-columns/6,
+# %mongo-session-start/2, %mongo-session-end!/1, %mongo-txn-start!/2,
+# %mongo-txn-commit!/1, %mongo-txn-retry!/1, %mongo-cancel-token/1,
+# %mongo-cancel!/1.
 
 [[native.targets]]
 triple = "x86_64-pc-windows-msvc"
@@ -374,8 +391,10 @@ documents, to keep the number of calls into the sidecar low.
 
 `client`, `cursor` and `session` are integer ids. `db`, `coll` and
 `field` are strings. `filter`, `update`, `docs`, `pipeline` and `opts` are
-Eta values (§6.3). `'()` as a filter or as options means "none". Option
-keys arrive already in the driver's spelling (§6.5).
+Eta values (§6.3). `'()` as a filter or as options means "none", except
+that updates and deletes refuse `'()` as a filter: it is also what an empty
+list or a failed lookup gives, and it would match every document. Write
+`(hash-map)` there. The sidecar converts and checks option names (§6.5).
 
 | Primitive | Description |
 | --- | --- |
@@ -383,40 +402,41 @@ keys arrive already in the driver's spelling (§6.5).
 | `%mongo-connect uri opts` | Parse `uri` (`mongodb://` or `mongodb+srv://`), apply pool options (TLS CA file, app name, `maxPoolSize`) and create the pool. Returns a client id. **Does not** contact the server. |
 | `%mongo-close! client` | Close the client and its cursors (§4, item 6). |
 | `%mongo-ping client` | `{ping: 1}` on `admin`. Returns `#t` or raises. Use it to fail fast. |
-| `%mongo-list-databases client` | Vector of database descriptors. |
-| `%mongo-list-collections client db` | Vector of collection descriptors. |
+| `%mongo-list-databases client` | Vector of database names. `listDatabases` through `%mongo-command` gives the details. |
+| `%mongo-list-collections client db` | Vector of collection names. |
 | `%mongo-command client db cmd opts` | `runCommand`; returns the reply document. |
 | `%mongo-insert client db coll docs opts` | `docs` is a vector. Uses `insert_one` when it has one element and `insert_many` otherwise. The codec adds a new ObjectId `_id` as the first field of any document without one. Returns the vector of `_id`s. |
 | `%mongo-find client db coll filter opts` | Opts carry projection, sort, skip, limit, batchSize, maxTimeMS, hint, collation and `ordered`. Returns a cursor id. |
 | `%mongo-aggregate client db coll pipeline opts` | Returns a cursor id. |
-| `%mongo-cursor-next cursor n` | Vector of the next ≤ `n` documents, or `#f` when exhausted. At exhaustion the cursor closes itself. |
+| `%mongo-cursor-next cursor n` | Vector of the next ≤ `n` documents, or `#f` when exhausted. `n` = 0 means the cursor's batch size. Returning `#f` closes the cursor. |
 | `%mongo-cursor-close! cursor` | Close a cursor early. A no-op if it is already closed. |
 | `%mongo-update client db coll filter update opts` | Opts carry `many`, `upsert`, `arrayFilters` and `replace`. An update document or a pipeline is accepted. When `replace` is set, the call uses `replace_one`. Returns `matched`, `modified` and `upsertedId`. |
 | `%mongo-delete client db coll filter opts` | Opts carry `many`. Returns the number deleted. |
 | `%mongo-count client db coll filter opts` | `count_documents`, or `estimated_document_count` when opts has `estimated`. |
 | `%mongo-distinct client db coll field filter opts` | Vector of values. |
 | `%mongo-index-create client db coll keys opts` | `keys` must keep key order (§6.4). Returns the index name. |
-| `%mongo-index-drop client db coll name` | Drop one index. |
+| `%mongo-index-drop client db coll name` | Drop one index. `"*"` is refused. |
 | `%mongo-collection-drop client db coll` | Drop a collection. Missing collections are not an error. |
 | `%mongo-last-error client-or-#f` | Last error text, or `#f`. |
-| `%mongo-oid-parse text`, `%mongo-oid->string bytes` | Convert an ObjectId between 24 hex digits and 12 bytes. No client needed. |
+| `%mongo-oid-new`, `%mongo-oid-parse text`, `%mongo-oid->string bytes`, `%mongo-oid-timestamp bytes` | Make an ObjectId, convert it between 24 hex digits and 12 bytes, and read its time. No client needed. |
 | `%mongo-decimal-parse text`, `%mongo-decimal->string bytes` | Convert a Decimal128 between text and its 16 bytes. No client needed. |
 
-Added in 0.2.0:
+Added in M3:
 
 | Primitive | Description |
 | --- | --- |
 | `%mongo-bulk-write client db coll ops opts` | Ordered or unordered bulk of `insertOne`, `updateOne`, `updateMany`, `replaceOne`, `deleteOne` and `deleteMany` ops. Returns per-kind counts and `upsertedIds`. |
 | `%mongo-session-start client opts` | Start a session (causal consistency on by default). Returns a session id. |
-| `%mongo-session-end! session` | End the session. Aborts any open transaction. |
-| `%mongo-txn-start! session opts` | Start a transaction (read/write concern, read preference). |
-| `%mongo-txn-commit! session` | Commit. Retries `UnknownTransactionCommitResult` once, as the drivers spec requires. |
-| `%mongo-txn-abort! session` | Abort. |
+| `%mongo-session-end! session` | End the session and close its cursors. Aborts any open transaction, so there is no separate abort. |
+| `%mongo-txn-start! session opts` | Start a transaction (read and write concern, commit time limit, and how long to keep trying). There is no read preference: MongoDB allows only the primary. |
+| `%mongo-txn-commit! session` | Commit. Retries `UnknownTransactionCommitResult` until the time is up. |
+| `%mongo-txn-retry! session` | After a conflict: abort, wait briefly and return `#t`, or raise the conflict's error once the time is up. Eta code cannot raise an error again with its tag, so the sidecar does. |
+| `%mongo-find-columns client db coll filter paths opts` | One `(name type values)` per path (§6.6). |
 | `%mongo-cancel-token client` | Create a cancel token (§4, item 9). Returns its id. |
 | `%mongo-cancel! token` | Cancel the operations using the token. |
 
 Sidecar-only options (`many`, `replace`, `estimated`, `ordered` and
-`exactTypes` on reads and, in 0.2.0, `session` and `cancel`) are taken
+`exactTypes` on reads and, from M3, `session` and `cancel`) are taken
 out of `opts` before the rest is encoded, so they never reach the
 server. A session id is looked up and applied with
 `mongoc_client_session_append`, and the operation then runs on the
@@ -426,13 +446,16 @@ session's own client, not on one popped from the pool.
 
 Every failure raises a runtime error whose message starts with a
 stable prefix, `mongo:<operation>:` (as `duckdb:` errors do), followed
-by the driver's `bson_error_t` message. The wrapper adds a symbol
-category taken from `domain`/`code`, which callers can match on:
+by the category and the driver's `bson_error_t` message. The category, taken
+from `domain`/`code`, is also the error's tag, so a program can write
+`(catch 'mongo:duplicate-key …)`, and `(catch 'runtime.error …)` still catches
+every kind. All errors are raised in C++: an Eta-side `raise` would lose the
+message when nothing catches it.
 
 | Category | Source |
 | --- | --- |
 | `mongo:connection` | Server selection timeout, DNS/SRV failure, TLS handshake |
-| `mongo:auth` | Authentication failed |
+| `mongo:auth` | Authentication failed (18), or not authorized (13) |
 | `mongo:duplicate-key` | Server code 11000/11001 |
 | `mongo:write-conflict` | Code 112, or the `TransientTransactionError` label |
 | `mongo:timeout` | `MaxTimeMSExpired` (50) or a socket timeout |
@@ -441,7 +464,7 @@ category taken from `domain`/`code`, which callers can match on:
 | `mongo:closed` | Use of a closed or unknown client, cursor or session id |
 | `mongo:wrong-actor` | A cursor or session used from an actor other than the one that opened it (§4, item 4) |
 | `mongo:pool-exhausted` | No free client within `waitQueueTimeoutMS` (§4, item 5) |
-| `mongo:cancelled` | The operation's cancel token was cancelled (0.2.0; §4, item 9) |
+| `mongo:cancelled` | The operation's cancel token was cancelled (M3; §4, item 9) |
 | `mongo:server` | Any other server error. `code` and `codeName` are kept in the message. |
 
 Write errors on bulk and many-inserts report the index of the failing
@@ -455,11 +478,13 @@ default). The sidecar does not add its own retries.
    `ETA_MONGODB_LOG` variable or a connect option sets the level.
 2. Passwords in URIs are **never** logged or put into error messages.
    `%mongo-connect` errors print the URI with the userinfo removed
-   (`mongodb://***@host/…`). The registry keeps only the pool. It does
-   not keep the URI string.
-3. Credentials can also come from the environment
-   (`ETA_MONGODB_URI`). The wrapper reads it, so URIs don't need to be
-   written into source files.
+   (`mongodb://***@host`) and without options. The registry keeps only the
+   pool. It does not keep the URI string. A URI with more than one `@` is
+   refused: the driver takes the text after the first one for a host name, so
+   the end of a password with an unescaped `@` would show up in later
+   connection errors. U5 found this.
+3. Programs read the URI from the environment themselves, with
+   `(os:getenv "ETA_MONGODB_URI")`, as the docs and the example show.
 
 ---
 
@@ -481,13 +506,13 @@ default). The sidecar does not add its own retries.
     mongo:update-one! mongo:update-many! mongo:replace-one!
     mongo:delete-one! mongo:delete-many!
     mongo:count mongo:estimated-count mongo:distinct
-    mongo:aggregate
+    mongo:aggregate mongo:aggregate-cursor
     ;; cursors
     mongo:cursor mongo:cursor-next mongo:cursor-close!
     mongo:cursor-for-each mongo:cursor->list
     ;; indexes, collections
     mongo:create-index! mongo:drop-index! mongo:drop-collection!
-    ;; 0.2.0
+    ;; M3
     mongo:bulk-write! mongo:find-columns
     mongo:with-session mongo:with-transaction
     mongo:cancel-token mongo:cancel!
@@ -604,9 +629,13 @@ keys and commands (`{a: 1, b: -1}` is not the same index as
 `{b: -1, a: 1}`). Eta hash maps are unordered. Therefore:
 
 1. Every write-side argument accepts an **alist**, which is encoded in
-   its own order. The docs use alists for `sort`, index `keys` and
-   commands, and the wrapper **rejects a hash map with more than one
-   key** for those three arguments, raising `mongo:ambiguous-order`.
+   its own order. The docs use alists for `sort`, `hint`, index `keys` and
+   commands, and the sidecar **rejects a hash map with more than one
+   key** for those arguments, raising `mongo:ambiguous-order`. The same goes
+   for `$sort` at any depth, and for `sortBy` in a pipeline. Elsewhere a
+   hash map's keys are written in sorted order, so equal maps always give
+   equal documents. MongoDB compares embedded documents in order, so without
+   this an equality filter on one could miss.
 2. The read side returns hash maps by default. The option
    `'(ordered . #t)` on `find`, `aggregate` and `cursor` makes the codec
    build **alists** in server order instead. An empty document is still
@@ -614,13 +643,13 @@ keys and commands (`{a: 1, b: -1}` is not the same index as
 
 ### 6.5 Options
 
-Options are alists with symbol keys. The wrapper converts them from
+Options are alists with symbol keys. The sidecar converts them from
 Eta naming to the driver's camelCase (`'batch-size` ↔ `batchSize`,
 `'max-time-ms` ↔ `maxTimeMS`). Only option names are converted, never
 keys inside an option's value. Unknown option keys raise an error rather
 than being passed through silently, which catches typos such as `'limt`.
 
-### 6.6 Column reads for analysis (0.2.0)
+### 6.6 Column reads for analysis (M3)
 
 ```scheme
 (mongo:find-columns trades (hash-map) '("sym" "px" "qty"))
@@ -630,11 +659,10 @@ than being passed through silently, which catches typos such as `'limt`.
 ```
 
 This has the same shape as `duckdb:query-columns`. Missing fields
-are `#f`. Dotted paths (`"fill.px"`) are allowed. A column's type is
-the widest type seen in it (`int` < `double`, anything else is
-`string` text). The first version is written in Eta over the cursor, with
-a projection pushed down to the server. M4 may move it into C++ if §7.3 P2
-shows that is needed.
+are `#f`. Dotted paths (`"fill.px"`, `"fills.0.px"`) are allowed. A column's
+type is the narrowest that holds all of it: `int`, `double`, `date` (epoch
+milliseconds), or `string` for anything else and for mixtures. The sidecar reads
+the cursor itself, with a projection pushed down to the server.
 
 ---
 
@@ -655,11 +683,10 @@ shows that is needed.
 ### 7.2 Eta tests against a live server
 
 The tests run when `ETA_MONGODB_TEST_URI` is set. Otherwise they are
-skipped, and CTest reports them as skipped rather than passed. CI (Linux
-x64) starts a pinned `mongo` image as a **single-node replica set**, which
-the 0.2.0 transaction tests need. CI has no Windows job, so Windows is
-tested locally, against the same image in Docker Desktop, before each
-release. Each run uses its own database name (`eta_test_<pid>_<time>`) and
+skipped, and CTest reports them as skipped rather than passed. CI starts no
+MongoDB server, so it skips them. They are run by hand on Windows and Linux
+before each release, against an installed MongoDB set up as a single-node
+replica set, which the transaction tests need. Each run uses its own database name (`eta_test_<pid>_<time>`) and
 drops it afterwards.
 
 | # | Test | Pass condition |
@@ -688,6 +715,15 @@ drops it afterwards.
 | P2 | `find-columns` for 1 000 000 docs × 3 numeric fields, against `duckdb:query-columns` over the same data in Parquet |
 | P3 | Process memory while reading 1 000 000 and then 5 000 000 documents that differ only in `_id` and a decimal field |
 
+**Results** (2026-12-16, Windows, MongoDB 9.0.9 on the same machine, best of
+three):
+
+| # | Result |
+| --- | --- |
+| P1 | 100 000 documents of 4 fields: 262 ms as a list. The driver and one column take 68 ms, so most of the time goes into building Eta values |
+| P2 | `find-columns` 1 017 ms; DuckDB over the same data in Parquet 50 ms |
+| P3 | 1 000 000 documents: peak 975 MB. 5 000 000: peak 997 MB. It levels off, at the point where Eta's heap limit, which misses the contents of maps (§11.2, X4), starts a collection |
+
 ---
 
 ## 8) Documentation deliverables
@@ -700,8 +736,8 @@ drops it afterwards.
 3. `README.md`: a row in the package table, the `ETA_PACKAGES_MONGODB`
    build option and the layout entry.
 4. `examples/mongodb-trades.eta`: insert fills and aggregate P&L by
-   symbol. In 0.2.0 it also reads columns into `std.stats` and plots them
-   with `std.chart`.
+   symbol. It also reads a column into `std.stats`. The live test runs it.
+   It draws no chart: `std.chart` needs a UI to show it in.
 5. `docs/mongodb.md` also has a short "Large reads" section: project only
    the fields you need, prefer codes and numbers to long unique text, set
    `ETA_HEAP_SOFT_LIMIT` to bound uncollected garbage, and the status of the
@@ -719,8 +755,8 @@ drops it afterwards.
    `add_subdirectory`.
 3. `scripts/release-package.cmake`: map `mongodb` to `db/mongodb`, and add
    it to the usage and error messages.
-4. `.github/workflows/ci.yml`: start the MongoDB container and set
-   `ETA_MONGODB_TEST_URI`.
+4. `.github/workflows/ci.yml`: no change. It builds the package and runs the
+   tests that need no server.
 5. Release with `scripts/release-package.*` on Windows and Linux, then tag
    `mongodb-v0.1.0` and upload `dist/`, as README.md describes. The
    script records the SHA-256s. Also upload the driver's `COPYING` and
@@ -734,7 +770,7 @@ drops it afterwards.
 
 ## 10) Phased delivery
 
-### M0: Scaffolding
+### M0: Scaffolding (done 2026-12-16; results in §3.3)
 
 1. Confirm the pin (§3.2) and the two build questions in §3.3.
 2. Copy the `eta-duckdb` skeleton. Add `eta.toml` with placeholder
@@ -756,25 +792,36 @@ lazily and prints the driver version. U7 passes.
    last-error and the ObjectId and decimal conversions. (The tests need the last few to clean up after themselves.)
 4. Wrapper: tagged values (§6.3), key order (§6.4), options (§6.5), CRUD
    and cursor API.
-5. Tests E1–E4, E10, E11 and E15. Bring up the CI container.
+5. Tests E1–E4, E10, E11 and E15.
 
 Gate: U1–U7, E1–E4, E10, E11 and E15 green on Windows and Linux, with E10
 run 20 times.
 
-### M2: Aggregation, indexes; release 0.1.0
+**Results (2026-12-16, Eta 0.4.2):**
+
+| Check | Windows (MSVC, MongoDB 9.0.9) | Linux (Clang 19 and GCC 13) |
+| --- | --- | --- |
+| U1–U7 | pass | pass, also with address and undefined-behaviour sanitizers |
+| E1–E4, E10, E11, E15 | pass, also with Eta's collector forced often (`ETA_GC_TORTURE=500`) | pass, the same |
+| E10, 20 runs | 20 of 20 | 20 of 20 |
+| Sidecar size | 1.4 MB | 2.2 MB |
+
+Known limit: an actor that ends with a cursor open keeps that cursor's
+connection until the client is closed. `mongo:find` and
+`mongo:cursor-for-each` always close theirs, unless the actor is killed
+while they run.
+
+### M2: Aggregation, indexes
 
 1. Aggregate, distinct, index create/drop, list-databases and
    list-collections. Tests E5, E6, E7 and E13.
 2. Performance runs P1 and P3, with the numbers recorded in §7.3. P3 must
    level off; if it keeps growing, something in the codec still makes a
    string per document.
-3. README, reference and example (§8). Packaging (§9). Correct the licence
-   field in the other manifests (§11.1, problem 6).
 
-Gate: E5, E6, E7 and E13 green. A project that depends on the
-`mongodb-v0.1.0` tag builds and runs the example on Windows and Linux.
+Gate: E5, E6, E7 and E13 green on Windows and Linux, and P3 levels off.
 
-### M3: Bulk writes, transactions, cancellation, columns; release 0.2.0
+### M3: Bulk writes, transactions, cancellation, columns; release 0.1.0
 
 1. Bulk write. Test E8.
 2. Session and transaction primitives. `mongo:with-transaction`
@@ -782,8 +829,22 @@ Gate: E5, E6, E7 and E13 green. A project that depends on the
    bounded time (120 s by default, as the drivers spec says). Test E9.
 3. Cancel tokens (§4, item 9), which reuse the session code. Test E14.
 4. `mongo:find-columns` (§6.6). Test E12 and performance run P2.
+5. README, reference and example (§8). Packaging (§9). Correct the licence
+   field in the other manifests (§11.1, problem 6).
 
-Gate: E8, E9, E12 and E14 green on Windows and Linux.
+Gate: every test in §7 green on Windows and Linux. A project that depends on
+the `mongodb-v0.1.0` tag builds and runs the example on both.
+
+**Results of M2 and M3 (2026-12-16, Eta 0.4.2, MongoDB 9.0.9):**
+
+| Check | Windows (MSVC) | Linux (Clang 19, GCC 13) |
+| --- | --- | --- |
+| Unit and smoke tests | pass | pass, unit tests also with sanitizers |
+| E1-E15 (22 live tests) | pass | pass, also with `ETA_GC_TORTURE=500` |
+| E10, 20 runs | 20 of 20 (M1) | 20 of 20 |
+
+Left: commit, tag `mongodb-v0.1.0`, upload `dist/`, and then build a project
+that depends on the tag, on both platforms.
 
 ### M4 (optional, later)
 
@@ -797,8 +858,9 @@ Gate: E8, E9, E12 and E14 green on Windows and Linux.
 ## 11) Known problems and proposed solutions
 
 Measurements are from Eta 0.4.1 on Windows x64, 2026-12-15. Causes in Eta
-were found by reading the source in the `eta` repository. None of the
-solutions below has been implemented yet.
+were found by reading the source in the `eta` repository. Problems
+1, 2, 3 and 5 in §11.1 are solved as of M1, and X2 in
+§11.2 is fixed in Eta. The rest are proposals.
 
 ### 11.1 Solved in this package
 
@@ -809,7 +871,7 @@ solutions below has been implemented yet.
 | 3 | A missed GC root in the codec corrupts data, rarely and silently | All allocation goes through `ValueBuilder`, checked by forced collections (§5.2) | M1 | U3 |
 | 4 | A running operation can't be cancelled; `pool:cancel!` only drops queued jobs | Cancel tokens built on `killSessions` (§4, item 9) | M3 | E14 |
 | 5 | Open cursors can use up the pool and block forever | The registry counts clients, with a timed wait (§4, item 5) | M1 | E11 |
-| 6 | Four manifests (`eta-duckdb`, `eta-lightgbm`, `eta-http`, `hello_world`) say MIT, but `LICENSE.txt` and the README say Apache 2.0 | Set all of them to `Apache-2.0`. Published tags keep the old text; each package is corrected from its next release | M2 | review |
+| 6 | Four manifests (`eta-duckdb`, `eta-lightgbm`, `eta-http`, `hello_world`) say MIT, but `LICENSE.txt` and the README say Apache 2.0 | Set all of them to `Apache-2.0`. Published tags keep the old text; each package is corrected from its next release | M3 | review |
 | 7 | macOS: Secure Transport is deprecated by Apple and has no TLS 1.3 | Build macOS with OpenSSL (below) | first macOS release | TLS connection test on macOS |
 
 **macOS TLS.** No package ships a macOS build today, so nothing is blocked.
@@ -824,13 +886,13 @@ means a sidecar rebuild.
 
 ### 11.2 Better solved in Eta
 
-These affect every Eta program, not only this package. They are proposals
-for the `eta` repository, in the order they should be done.
+These affect every Eta program, not only this package. X1 and X4 are
+proposals for the `eta` repository, in that order.
 
 | # | Problem | Proposed for | Needed by 0.1.0? |
 | --- | --- | --- | --- |
-| X2 | A finished actor's memory is not freed | 0.4.x patch | No |
-| X3 | `json:write-string` writes `2.0` as `2` | 0.4.x patch | No, the codec avoids JSON |
+| X2 | A finished actor's memory is not freed | **Fixed** in `eta` (`6e3f0f32`), after 0.4.2 | No |
+| X3 | `json:write-string` writes `2.0` as `2` | Dropped: intended in Eta, and the same number in JSON | No, the codec avoids JSON |
 | X1 | Strings are never freed | 0.5.0 | No, but large text reads need it |
 | X4 | The heap limit does not count the contents of vectors and maps | 0.5.0 | No |
 
@@ -912,43 +974,32 @@ package is rebuilt for anyway.
 
 ### 11.3 Still to confirm
 
-1. **Driver build (M0).** The option names are checked against 2.6.1, but
-   the driver has not been built here yet. See the two questions in §3.3.
-2. **Sidecar size (M0).** A static driver with TLS is expected to add
-   roughly 2–4 MB per platform.
-3. **Driver licences (M2).** The driver is Apache-2.0, and the static build
+1. **Driver licences (M3).** The driver is Apache-2.0, and the static build
    includes the bundled `utf8proc`. §9 item 5 covers shipping the notices.
    Check that nothing else is linked in.
-4. **Cancelling on replica sets and sharded clusters (M3).** E14 covers a
+2. **Cancelling on replica sets and sharded clusters (M3).** E14 covers a
    single-node replica set. Try it by hand on a three-node set, with a read
-   sent to a secondary, before 0.2.0.
+   sent to a secondary, before the release.
 
 ---
 
 ## 12) Acceptance checklist
 
-For 0.1.0:
+For the first release, 0.1.0:
 
 - [ ] §3.2 records the driver version actually pinned and its date.
 - [ ] `db/mongodb/` matches §2.
-- [ ] Every 0.1.0 primitive in §5.3 is registered and declared (U7).
-- [ ] `db.mongodb` exports every 0.1.0 symbol in §6.1.
+- [ ] Every primitive in §5.3 is registered and declared (U7).
+- [ ] `db.mongodb` exports every symbol in §6.1.
 - [ ] U1–U7 pass with no server.
-- [ ] E1–E7, E10, E11, E13 and E15 pass against a replica-set container, in
-      CI on Linux and locally on Windows.
+- [ ] E1–E15 pass against a replica set, run by hand
+      on Linux and Windows.
 - [ ] No password appears in any log or error (U5, plus a manual check
       with `ETA_MONGODB_LOG=debug`).
-- [ ] P1 and P3 are recorded, and P3 levels off.
+- [ ] P1, P2 and P3 are recorded, and P3 levels off.
 - [ ] Every manifest in the repository names the right licence.
-- [ ] X1–X4 are filed against the `eta` repository.
+- [ ] X1 and X4 are filed against the `eta` repository.
 - [ ] The package README, `docs/mongodb.md`, the repository README and
       the example are written.
 - [ ] The release has real SHA-256s for Windows x64 and Linux x64, and the
       driver's licence notices.
-
-For 0.2.0:
-
-- [ ] The bulk, session, transaction and cancel primitives are registered
-      and declared (U7).
-- [ ] E8, E9, E12 and E14 pass on Windows and Linux, and P2 is recorded.
-- [ ] The docs and example cover the new functions.

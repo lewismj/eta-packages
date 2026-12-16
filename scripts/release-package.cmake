@@ -12,7 +12,8 @@
 #      build records the host sidecar's sha256 in eta.toml;
 #   3. runs the package's tests;
 #   4. copies the host sidecar to dist/<name>-<triple><ext>, the release asset
-#      its url names.
+#      its url names. For mongodb it also copies the licence notices of the C
+#      driver that the sidecar contains.
 #
 # Run it on each platform the release covers (Windows, then Linux/WSL), so
 # eta.toml holds every platform's sha256. Then, by hand: commit eta.toml, tag
@@ -22,7 +23,7 @@ cmake_minimum_required(VERSION 3.28)
 
 foreach(_var PACKAGE VERSION)
     if(NOT DEFINED ${_var} OR "${${_var}}" STREQUAL "")
-        message(FATAL_ERROR "Usage: cmake -DPACKAGE=<duckdb|lightgbm|http> -DVERSION=<x.y.z> -P ${CMAKE_SCRIPT_MODE_FILE}")
+        message(FATAL_ERROR "Usage: cmake -DPACKAGE=<duckdb|lightgbm|http|mongodb> -DVERSION=<x.y.z> -P ${CMAKE_SCRIPT_MODE_FILE}")
     endif()
 endforeach()
 if(NOT VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
@@ -37,8 +38,10 @@ elseif(PACKAGE STREQUAL "lightgbm")
     set(package_dir "ml/lightgbm")
 elseif(PACKAGE STREQUAL "http")
     set(package_dir "net/http")
+elseif(PACKAGE STREQUAL "mongodb")
+    set(package_dir "db/mongodb")
 else()
-    message(FATAL_ERROR "Unknown package '${PACKAGE}': expected duckdb, lightgbm or http")
+    message(FATAL_ERROR "Unknown package '${PACKAGE}': expected duckdb, lightgbm, http or mongodb")
 endif()
 set(target "eta_${PACKAGE}")
 set(tag "${PACKAGE}-v${VERSION}")
@@ -155,6 +158,13 @@ endif()
 string(REGEX REPLACE ".*/" "" asset_name "${url}")
 file(MAKE_DIRECTORY "${repo_root}/dist")
 file(COPY_FILE "${repo_root}/${package_dir}/${artifact}" "${repo_root}/dist/${asset_name}")
+
+if(PACKAGE STREQUAL "mongodb")
+    foreach(notice COPYING THIRD_PARTY_NOTICES)
+        file(COPY_FILE "${BUILD_DIR}/_deps/mongo_c_driver-src/${notice}"
+                       "${repo_root}/dist/mongo-c-driver-${notice}.txt")
+    endforeach()
+endif()
 
 message("")
 message("Release asset: dist/${asset_name}")

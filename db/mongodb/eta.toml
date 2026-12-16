@@ -1,0 +1,84 @@
+[package]
+name = "eta-mongodb"
+version = "0.1.0"
+license = "Apache-2.0"
+description = "MongoDB client for Eta (db.mongodb), backed by the MongoDB C driver."
+
+[compatibility]
+eta = ">=0.4.0, <0.5"
+
+[native]
+kind = "sidecar"
+abi = "eta-native-v1"
+id = "eta.mongodb.sidecar"
+entry = "eta_register_mongodb_extension_v1"
+# Declared primitives make the sidecar load on first call: a program that
+# never calls MongoDB never loads it. Must match what the library registers;
+# eta_mongodb_unit_tests compares the two.
+primitives = [
+  "%mongo-version/0",
+  "%mongo-connect/2",
+  "%mongo-close!/1",
+  "%mongo-ping/1",
+  "%mongo-command/4",
+  "%mongo-last-error/1",
+  "%mongo-insert/5",
+  "%mongo-update/6",
+  "%mongo-delete/5",
+  "%mongo-collection-drop/3",
+  "%mongo-count/5",
+  "%mongo-find/5",
+  "%mongo-aggregate/5",
+  "%mongo-distinct/6",
+  "%mongo-find-columns/6",
+  "%mongo-bulk-write/5",
+  "%mongo-list-databases/1",
+  "%mongo-list-collections/2",
+  "%mongo-index-create/5",
+  "%mongo-index-drop/4",
+  "%mongo-session-start/2",
+  "%mongo-session-end!/1",
+  "%mongo-txn-start!/2",
+  "%mongo-txn-commit!/1",
+  "%mongo-txn-retry!/1",
+  "%mongo-cancel-token/1",
+  "%mongo-cancel!/1",
+  "%mongo-cursor-next/2",
+  "%mongo-cursor-close!/1",
+  "%mongo-oid-new/0",
+  "%mongo-oid-parse/1",
+  "%mongo-oid->string/1",
+  "%mongo-oid-timestamp/1",
+  "%mongo-decimal-parse/1",
+  "%mongo-decimal->string/1",
+]
+
+[[native.targets]]
+triple = "x86_64-pc-windows-msvc"
+artifact = "libs/amd64/eta_mongodb.dll"
+sha256 = "0395a38111caaed374099ecdefa1b4d87fb3f5786a7dff0fb7d97d22addab1bf"
+url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.1.0/eta_mongodb-x86_64-pc-windows-msvc.dll"
+
+[[native.targets]]
+triple = "x86_64-unknown-linux-gnu"
+artifact = "libs/amd64/libeta_mongodb.so"
+sha256 = "d59cbbc88af9c111a3ac37a1597db63196d6c1788943e8d5abf7d7d138982a09"
+url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.1.0/libeta_mongodb-x86_64-unknown-linux-gnu.so"
+
+[[native.targets]]
+triple = "aarch64-unknown-linux-gnu"
+artifact = "libs/arm64/libeta_mongodb.so"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.1.0/libeta_mongodb-aarch64-unknown-linux-gnu.so"
+
+[[native.targets]]
+triple = "x86_64-apple-darwin"
+artifact = "libs/amd64/libeta_mongodb.dylib"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.1.0/libeta_mongodb-x86_64-apple-darwin.dylib"
+
+[[native.targets]]
+triple = "aarch64-apple-darwin"
+artifact = "libs/arm64/libeta_mongodb.dylib"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.1.0/libeta_mongodb-aarch64-apple-darwin.dylib"

@@ -1,0 +1,882 @@
+;;; db/mongodb.eta
+;;; MongoDB client, backed by the eta-mongodb native sidecar.
+;;;
+;;; Documents are hash maps or alists with string or symbol keys. A hash map
+;;; has no order, so use an alist where the order of keys matters: sort keys,
+;;; hints and commands.
+;;;
+;;; Options are alists with symbol keys, such as '((limit . 10)). An option
+;;; that an operation does not know is an error.
+;;;
+;;; Every failure is a runtime error tagged with its category, so
+;;; (catch 'mongo:duplicate-key ...) catches just that one, and
+;;; (catch 'runtime.error ...) catches all of them.
+
+(module db.mongodb
+  (import (only std.collections list->vector))
+  (export
+    ;; Connections
+    mongo:version
+    mongo:connect
+    mongo:close!
+    mongo:with-client
+    mongo:ping
+    mongo:command
+    mongo:last-error
+    mongo:list-databases
+    mongo:list-collections
+    ;; Collections
+    mongo:collection
+    mongo:collection?
+    mongo:drop-collection!
+    mongo:create-index!
+    mongo:drop-index!
+    ;; Writing
+    mongo:insert-one!
+    mongo:insert-many!
+    mongo:update-one!
+    mongo:update-many!
+    mongo:replace-one!
+    mongo:delete-one!
+    mongo:delete-many!
+    mongo:bulk-write!
+    ;; Reading
+    mongo:find
+    mongo:find-one
+    mongo:count
+    mongo:estimated-count
+    mongo:distinct
+    mongo:aggregate
+    mongo:aggregate-cursor
+    mongo:find-columns
+    mongo:cursor
+    mongo:cursor-next
+    mongo:cursor-close!
+    mongo:cursor-for-each
+    mongo:cursor->list
+    ;; Transactions and cancelling
+    mongo:with-session
+    mongo:with-transaction
+    mongo:cancel-token
+    mongo:cancel!
+    ;; BSON types
+    mongo:oid
+    mongo:oid?
+    mongo:oid->string
+    mongo:oid-timestamp
+    mongo:date
+    mongo:date?
+    mongo:date->epoch-ms
+    mongo:int64
+    mongo:int64?
+    mongo:int64->integer
+    mongo:decimal
+    mongo:decimal?
+    mongo:decimal->string
+    mongo:binary
+    mongo:binary?
+    mongo:timestamp
+    mongo:timestamp?
+    mongo:regex
+    mongo:regex?)
+  (begin
+
+    ;; ---- Helpers ----
+
+    ;; The optional argument in `rest`, or `default`. At most one is allowed.
+    (defun mongo:%optional (who rest default)
+      (cond
+        ((null? rest) default)
+        ((null? (cdr rest)) (car rest))
+        (#t (error (string-append who ": too many arguments")))))
+
+    ;; Is `value` a vector of `size` elements that starts with the symbol `tag`?
+    (defun mongo:%tagged? (value tag size)
+      (and (vector? value)
+           (= (vector-length value) size)
+           (eq? (vector-ref value 0) tag)))
+
+    (defun mongo:%check (who value tag size)
+      (if (mongo:%tagged? value tag size)
+          value
+          (error (string-append who ": expected a " (symbol->string tag)))))
+
+    (defun mongo:%coll (who coll)
+      (mongo:%check who coll 'mongo:collection 4))
+
+    (defun mongo:%client (coll) (vector-ref coll 1))
+    (defun mongo:%db (coll) (vector-ref coll 2))
+    (defun mongo:%name (coll) (vector-ref coll 3))
+
+    ;; Put the elements of the vector `items` before `tail`.
+    (defun mongo:%prepend (items tail)
+      (letrec ((loop (lambda (i acc)
+                       (if (< i 0)
+                           acc
+                           (loop (- i 1) (cons (vector-ref items i) acc))))))
+        (loop (- (vector-length items) 1) tail)))
+
+    (defun mongo:%vector (items)
+      (if (vector? items) items (list->vector items)))
+
+    ;; ---- Connections ----
+
+    ;;@doc (mongo:version)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return the version of the MongoDB C driver in the sidecar, as a string.
+    ;; Contacts no server.
+    ;;@example
+    ;; (mongo:version)
+    (defun mongo:version () (%mongo-version))
+
+    ;;@doc (mongo:connect uri . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Open a client for a `mongodb://` or `mongodb+srv://` URI and return it.
+    ;; It holds a pool of connections, made when they are needed, so this does
+    ;; not fail when the server cannot be reached: use `mongo:ping` to find
+    ;; out. A client can be sent to other actors, which then share its pool.
+    ;; Options: `app-name`, `max-pool-size` (100), `wait-queue-timeout-ms`
+    ;; (30000), `server-selection-timeout-ms` (30000), `connect-timeout-ms`,
+    ;; `socket-timeout-ms` (300000), `tls-ca-file` and `log-level`.
+    ;;@example
+    ;; (mongo:connect "mongodb://localhost:27017" '((app-name . "desk")))
+    (defun mongo:connect (uri . opts)
+      (%mongo-connect uri (mongo:%optional "mongo:connect" opts '())))
+
+    ;;@doc (mongo:close! client)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Close a client and its cursors. Operations that other actors have
+    ;; running on it finish first. Returns #f when it was already closed.
+    ;;@example
+    ;; (mongo:close! client)
+    (defun mongo:close! (client) (%mongo-close! client))
+
+    ;;@doc (mongo:with-client uri proc . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Connect, call `proc` with the client, and close the client afterwards,
+    ;; also after an error. Returns what `proc` returns.
+    ;;@example
+    ;; (mongo:with-client "mongodb://localhost" mongo:ping)
+    (defun mongo:with-client (uri proc . opts)
+      (let ((client (%mongo-connect uri (mongo:%optional "mongo:with-client" opts '()))))
+        (dynamic-wind
+          (lambda () #t)
+          (lambda () (proc client))
+          (lambda () (%mongo-close! client)))))
+
+    ;;@doc (mongo:ping client)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return #t when the server answers. Raises `mongo:connection` or
+    ;; `mongo:auth` when it cannot be reached or refuses the login.
+    ;;@example
+    ;; (mongo:ping client)
+    (defun mongo:ping (client) (%mongo-ping client))
+
+    ;;@doc (mongo:command client db command . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Run a database command and return the server's reply. The command's name
+    ;; must be its first key, so write commands of more than one key as alists.
+    ;; Options: `ordered` and `exact-types`, as for `mongo:find`.
+    ;;@example
+    ;; (mongo:command client "admin" '((buildInfo . 1)))
+    (defun mongo:command (client db command . opts)
+      (%mongo-command client db command (mongo:%optional "mongo:command" opts '())))
+
+    ;;@doc (mongo:last-error . client)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return the text of the last error on `client`, or of the last error of
+    ;; any kind when no client is given. Returns #f when there was none.
+    ;;@example
+    ;; (mongo:last-error client)
+    (defun mongo:last-error client
+      (%mongo-last-error (mongo:%optional "mongo:last-error" client #f)))
+
+    ;;@doc (mongo:list-databases client)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return the names of the server's databases as a list. A user sees only
+    ;; those they have rights on.
+    ;;@example
+    ;; (mongo:list-databases client)
+    (defun mongo:list-databases (client)
+      (mongo:%prepend (%mongo-list-databases client) '()))
+
+    ;;@doc (mongo:list-collections client db)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return the names of a database's collections as a list. It is empty when
+    ;; there is no such database.
+    ;;@example
+    ;; (mongo:list-collections client "desk")
+    (defun mongo:list-collections (client db)
+      (mongo:%prepend (%mongo-list-collections client db) '()))
+
+    ;; ---- Collections ----
+
+    ;;@doc (mongo:collection client db name)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Name a collection. Contacts no server: MongoDB creates a collection
+    ;; when something is first put in it. Can be sent to other actors.
+    ;;@example
+    ;; (mongo:collection client "desk" "trades")
+    (defun mongo:collection (client db name)
+      (if (and (string? db) (string? name))
+          (vector 'mongo:collection client db name)
+          (error "mongo:collection: the database and collection names must be strings")))
+
+    ;;@doc (mongo:collection? value)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return whether `value` was made by `mongo:collection`.
+    ;;@example
+    ;; (mongo:collection? trades)
+    (defun mongo:collection? (value) (mongo:%tagged? value 'mongo:collection 4))
+
+    ;;@doc (mongo:drop-collection! coll)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Delete a collection, with its documents and indexes. Returns #t, also
+    ;; when there was no such collection.
+    ;;@example
+    ;; (mongo:drop-collection! trades)
+    (defun mongo:drop-collection! (coll)
+      (mongo:%coll "mongo:drop-collection!" coll)
+      (%mongo-collection-drop (mongo:%client coll) (mongo:%db coll) (mongo:%name coll)))
+
+    ;;@doc (mongo:create-index! coll keys . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Create an index and return its name. `keys` is an alist of fields, each
+    ;; with 1 (ascending), -1 (descending) or a type such as "text". Does
+    ;; nothing when the same index is there. Options: `name`, `unique`,
+    ;; `sparse`, `hidden`, `expire-after-seconds`, `partial-filter-expression`,
+    ;; `collation`, `weights`, `default-language`, `wildcard-projection`,
+    ;; `session` and `cancel`.
+    ;;@example
+    ;; (mongo:create-index! trades '(("sym" . 1) ("time" . -1)) '((unique . #t)))
+    (defun mongo:create-index! (coll keys . opts)
+      (mongo:%coll "mongo:create-index!" coll)
+      (%mongo-index-create (mongo:%client coll) (mongo:%db coll) (mongo:%name coll)
+                           keys (mongo:%optional "mongo:create-index!" opts '())))
+
+    ;;@doc (mongo:drop-index! coll name)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Delete the index with this name, as `mongo:create-index!` returned it.
+    ;; When there is none, some server versions raise `mongo:server`.
+    ;;@example
+    ;; (mongo:drop-index! trades "sym_1_time_-1")
+    (defun mongo:drop-index! (coll name)
+      (mongo:%coll "mongo:drop-index!" coll)
+      (%mongo-index-drop (mongo:%client coll) (mongo:%db coll) (mongo:%name coll) name))
+
+    ;; ---- Writing ----
+    ;;
+    ;; Every operation on documents also takes the options `session`, to run in
+    ;; a session or a transaction, and `cancel`, a token that can stop it.
+
+    ;;@doc (mongo:insert-one! coll document . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Insert a document and return its `_id`, which is a new ObjectId when the
+    ;; document has none. Options: `bypass-document-validation`, `comment` and
+    ;; `write-concern`.
+    ;;@example
+    ;; (mongo:insert-one! trades (hash-map "sym" "ES" "px" 5021.25))
+    (defun mongo:insert-one! (coll document . opts)
+      (mongo:%coll "mongo:insert-one!" coll)
+      (vector-ref
+        (%mongo-insert (mongo:%client coll) (mongo:%db coll) (mongo:%name coll)
+                       (vector document)
+                       (mongo:%optional "mongo:insert-one!" opts '()))
+        0))
+
+    ;;@doc (mongo:insert-many! coll documents . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Insert a list or vector of documents and return the vector of their
+    ;; `_id`s. If one fails, those before it stay inserted, and the error gives
+    ;; its index. With the option `(ordered . #f)` the rest are inserted too.
+    ;; Other options are those of `mongo:insert-one!`.
+    ;;@example
+    ;; (mongo:insert-many! trades (list (hash-map "sym" "ES") (hash-map "sym" "NQ")))
+    (defun mongo:insert-many! (coll documents . opts)
+      (mongo:%coll "mongo:insert-many!" coll)
+      (%mongo-insert (mongo:%client coll) (mongo:%db coll) (mongo:%name coll)
+                     (mongo:%vector documents)
+                     (mongo:%optional "mongo:insert-many!" opts '())))
+
+    (defun mongo:%update (who coll filter update opts many replace)
+      (mongo:%coll who coll)
+      (%mongo-update (mongo:%client coll) (mongo:%db coll) (mongo:%name coll)
+                     filter update
+                     (cons (cons 'many many)
+                           (cons (cons 'replace replace)
+                                 (mongo:%optional who opts '())))))
+
+    ;;@doc (mongo:update-one! coll filter update . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Change the first document that matches `filter`. `update` uses update
+    ;; operators, such as `$set`, or is a vector of pipeline stages. Returns a
+    ;; hash map: "matched" and "modified" are counts, and "upsertedId" is the
+    ;; `_id` of a document that was added, or #f. Options: `upsert`,
+    ;; `array-filters`, `hint`, `collation`, `comment`, `let`,
+    ;; `bypass-document-validation` and `write-concern`. To change every
+    ;; document, the filter must be `(hash-map)`: `'()` is refused.
+    ;;@example
+    ;; (mongo:update-one! trades (hash-map "sym" "ES") (hash-map "$inc" (hash-map "qty" 1)))
+    (defun mongo:update-one! (coll filter update . opts)
+      (mongo:%update "mongo:update-one!" coll filter update opts #f #f))
+
+    ;;@doc (mongo:update-many! coll filter update . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Change every document that matches `filter`. Otherwise the same as
+    ;; `mongo:update-one!`.
+    ;;@example
+    ;; (mongo:update-many! trades (hash-map "qty" 0) (hash-map "$set" (hash-map "flat" #t)))
+    (defun mongo:update-many! (coll filter update . opts)
+      (mongo:%update "mongo:update-many!" coll filter update opts #t #f))
+
+    ;;@doc (mongo:replace-one! coll filter document . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Replace the first document that matches `filter`. Its `_id` stays.
+    ;; Returns the same hash map as `mongo:update-one!` and takes the same
+    ;; options, except `array-filters`.
+    ;;@example
+    ;; (mongo:replace-one! trades (hash-map "sym" "ES") (hash-map "sym" "ES" "qty" 3))
+    (defun mongo:replace-one! (coll filter document . opts)
+      (mongo:%update "mongo:replace-one!" coll filter document opts #f #t))
+
+    (defun mongo:%delete (who coll filter opts many)
+      (mongo:%coll who coll)
+      (%mongo-delete (mongo:%client coll) (mongo:%db coll) (mongo:%name coll)
+                     filter
+                     (cons (cons 'many many) (mongo:%optional who opts '()))))
+
+    ;;@doc (mongo:delete-one! coll filter . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Delete the first document that matches `filter`. Returns the number
+    ;; deleted: 1 or 0. Options: `hint`, `collation`, `comment`, `let` and
+    ;; `write-concern`.
+    ;;@example
+    ;; (mongo:delete-one! trades (hash-map "sym" "ES"))
+    (defun mongo:delete-one! (coll filter . opts)
+      (mongo:%delete "mongo:delete-one!" coll filter opts #f))
+
+    ;;@doc (mongo:delete-many! coll filter . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Delete every document that matches `filter`, and return how many. To
+    ;; delete all of them, the filter must be `(hash-map)`: `'()` is refused.
+    ;; Takes the options of `mongo:delete-one!`.
+    ;;@example
+    ;; (mongo:delete-many! trades (hash-map "qty" 0))
+    (defun mongo:delete-many! (coll filter . opts)
+      (mongo:%delete "mongo:delete-many!" coll filter opts #t))
+
+    ;;@doc (mongo:bulk-write! coll operations . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Send many writes together. `operations` is a list or vector of
+    ;; `(insert-one document)`, `(update-one filter update)`,
+    ;; `(update-many filter update)`, `(replace-one filter document)`,
+    ;; `(delete-one filter)` and `(delete-many filter)`, where all but the first
+    ;; can end with options: `hint` and `collation`, and for updates `upsert`
+    ;; and `array-filters`. Returns a hash map of the counts "inserted",
+    ;; "matched", "modified", "deleted" and "upserted", and "upsertedIds", which
+    ;; maps an operation's index to the new `_id`. If one fails, those before it
+    ;; stay applied, and the error gives its index; with `(ordered . #f)` the
+    ;; rest are tried too. Other options: `comment`, `let`, `write-concern`.
+    ;;@example
+    ;; (mongo:bulk-write! trades
+    ;;   (list (list 'insert-one (hash-map "sym" "ES"))
+    ;;         (list 'delete-many (hash-map "qty" 0))))
+    (defun mongo:bulk-write! (coll operations . opts)
+      (mongo:%coll "mongo:bulk-write!" coll)
+      (%mongo-bulk-write (mongo:%client coll) (mongo:%db coll) (mongo:%name coll)
+                         (list->vector
+                           (map (lambda (operation)
+                                  (if (pair? operation) (list->vector operation) operation))
+                                (if (vector? operations)
+                                    (mongo:%prepend operations '())
+                                    operations)))
+                         (mongo:%optional "mongo:bulk-write!" opts '())))
+
+    ;; ---- Reading ----
+
+    ;;@doc (mongo:cursor coll filter . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Open a cursor on the documents that match `filter`; `'()` matches all.
+    ;; It uses one connection of the client's pool until it is read to the end
+    ;; or closed, and only the actor that opened it can use it. Takes the
+    ;; options of `mongo:find`.
+    ;;@example
+    ;; (mongo:cursor trades '() '((batch-size . 500)))
+    (defun mongo:cursor (coll filter . opts)
+      (mongo:%coll "mongo:cursor" coll)
+      (%mongo-find (mongo:%client coll) (mongo:%db coll) (mongo:%name coll)
+                   filter (mongo:%optional "mongo:cursor" opts '())))
+
+    ;;@doc (mongo:cursor-next cursor . n)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return a vector of the next documents, at most `n` of them, or at most
+    ;; the cursor's `batch-size` (1000) when `n` is not given. Returns #f when
+    ;; there are no more, and the cursor is then closed.
+    ;;@example
+    ;; (mongo:cursor-next cursor)
+    (defun mongo:cursor-next (cursor . n)
+      (%mongo-cursor-next cursor (mongo:%optional "mongo:cursor-next" n 0)))
+
+    ;;@doc (mongo:cursor-close! cursor)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Close a cursor before its end. Does nothing when it is already closed.
+    ;;@example
+    ;; (mongo:cursor-close! cursor)
+    (defun mongo:cursor-close! (cursor) (%mongo-cursor-close! cursor))
+
+    ;;@doc (mongo:cursor-for-each proc cursor)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Call `proc` with each document that is left, holding one batch at a time
+    ;; in memory. Closes the cursor, also after an error.
+    ;;@example
+    ;; (mongo:cursor-for-each println (mongo:cursor trades '()))
+    (defun mongo:cursor-for-each (proc cursor)
+      (letrec ((each (lambda (batch i)
+                       (if (< i (vector-length batch))
+                           (begin
+                             (proc (vector-ref batch i))
+                             (each batch (+ i 1)))
+                           #t)))
+               (loop (lambda ()
+                       (let ((batch (%mongo-cursor-next cursor 0)))
+                         (if batch
+                             (begin (each batch 0) (loop))
+                             #t)))))
+        (dynamic-wind
+          (lambda () #t)
+          loop
+          (lambda () (%mongo-cursor-close! cursor)))))
+
+    ;;@doc (mongo:cursor->list cursor)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return the documents that are left as a list, and close the cursor.
+    ;;@example
+    ;; (mongo:cursor->list (mongo:cursor trades '()))
+    (defun mongo:cursor->list (cursor)
+      (letrec ((read (lambda (batches)
+                       (let ((batch (%mongo-cursor-next cursor 0)))
+                         (if batch
+                             (read (cons batch batches))
+                             (join batches '())))))
+               (join (lambda (batches tail)
+                       (if (null? batches)
+                           tail
+                           (join (cdr batches)
+                                 (mongo:%prepend (car batches) tail))))))
+        (read '())))
+
+    ;;@doc (mongo:find coll . rest)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return the documents that match a filter as a list. `rest` is an
+    ;; optional filter, where `'()` matches all, and optional options:
+    ;; `projection`, `sort`, `skip`, `limit`, `batch-size`, `max-time-ms`,
+    ;; `hint`, `collation`, `comment`, `let`, `allow-disk-use`,
+    ;; `read-concern`, `ordered` (documents as alists, in stored order) and
+    ;; `exact-types` (a small int64 as `(mongo:int64 n)`, so that writing it
+    ;; back keeps its type). Use a cursor for results too large for memory.
+    ;;@example
+    ;; (mongo:find trades (hash-map "sym" "ES") '((sort . (("px" . -1))) (limit . 10)))
+    (defun mongo:find (coll . rest)
+      (mongo:%coll "mongo:find" coll)
+      (let ((filter (if (null? rest) '() (car rest)))
+            (opts (if (null? rest) '() (mongo:%optional "mongo:find" (cdr rest) '()))))
+        (mongo:cursor->list (mongo:cursor coll filter opts))))
+
+    ;;@doc (mongo:find-one coll filter . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return the first document that matches `filter`, or #f. Takes the options
+    ;; of `mongo:find`, except `limit`.
+    ;;@example
+    ;; (mongo:find-one trades (hash-map "sym" "ES"))
+    (defun mongo:find-one (coll filter . opts)
+      (mongo:%coll "mongo:find-one" coll)
+      (let* ((cursor (mongo:cursor coll filter
+                       (cons '(limit . 1) (mongo:%optional "mongo:find-one" opts '()))))
+             (batch (%mongo-cursor-next cursor 1)))
+        (%mongo-cursor-close! cursor)
+        (if batch (vector-ref batch 0) #f)))
+
+    ;;@doc (mongo:count coll filter . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Count the documents that match `filter`; `'()` matches all. Options:
+    ;; `skip`, `limit`, `max-time-ms`, `hint`, `collation`, `comment` and
+    ;; `read-concern`.
+    ;;@example
+    ;; (mongo:count trades (hash-map "sym" "ES"))
+    (defun mongo:count (coll filter . opts)
+      (mongo:%coll "mongo:count" coll)
+      (%mongo-count (mongo:%client coll) (mongo:%db coll) (mongo:%name coll)
+                    filter (mongo:%optional "mongo:count" opts '())))
+
+    ;;@doc (mongo:estimated-count coll . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return the collection's document count from its metadata. Much faster
+    ;; than `mongo:count` on a large collection, but it can be wrong after a
+    ;; crash or on a sharded cluster. Options: `max-time-ms`, `comment` and
+    ;; `read-concern`.
+    ;;@example
+    ;; (mongo:estimated-count trades)
+    (defun mongo:estimated-count (coll . opts)
+      (mongo:%coll "mongo:estimated-count" coll)
+      (%mongo-count (mongo:%client coll) (mongo:%db coll) (mongo:%name coll) '()
+                    (cons '(estimated . #t)
+                          (mongo:%optional "mongo:estimated-count" opts '()))))
+
+    ;;@doc (mongo:distinct coll field . rest)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return the different values of a field as a list. `rest` is an optional
+    ;; filter, where `'()` matches all, and optional options: `max-time-ms`,
+    ;; `collation`, `comment`, `read-concern` and `exact-types`.
+    ;;@example
+    ;; (mongo:distinct trades "sym" (hash-map "qty" (hash-map "$gt" 0)))
+    (defun mongo:distinct (coll field . rest)
+      (mongo:%coll "mongo:distinct" coll)
+      (mongo:%prepend
+        (%mongo-distinct (mongo:%client coll) (mongo:%db coll) (mongo:%name coll) field
+                         (if (null? rest) '() (car rest))
+                         (if (null? rest)
+                             '()
+                             (mongo:%optional "mongo:distinct" (cdr rest) '())))
+        '()))
+
+    ;;@doc (mongo:aggregate coll stages . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Run an aggregation pipeline, a list or vector of stages, and return the
+    ;; documents it gives as a list. `$sort` and `sortBy` by more than one key
+    ;; need an alist. Options: `batch-size`, `max-time-ms`, `allow-disk-use`,
+    ;; `hint`, `collation`, `comment`, `let`, `read-concern`, `write-concern`,
+    ;; `bypass-document-validation`, and `ordered` and `exact-types` as for
+    ;; `mongo:find`.
+    ;;@example
+    ;; (mongo:aggregate trades
+    ;;   (list (hash-map "$group" (hash-map "_id" "$sym" "n" (hash-map "$sum" "$qty")))
+    ;;         (hash-map "$sort" '(("n" . -1) ("_id" . 1)))))
+    (defun mongo:aggregate (coll stages . opts)
+      (mongo:cursor->list
+        (mongo:aggregate-cursor coll stages (mongo:%optional "mongo:aggregate" opts '()))))
+
+    ;;@doc (mongo:aggregate-cursor coll stages . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Like `mongo:aggregate`, but return a cursor, for results too large for
+    ;; memory. Nothing runs, `$out` and `$merge` included, until the first
+    ;; `mongo:cursor-next`.
+    ;;@example
+    ;; (mongo:aggregate-cursor trades (list (hash-map "$match" (hash-map "sym" "ES"))))
+    (defun mongo:aggregate-cursor (coll stages . opts)
+      (mongo:%coll "mongo:aggregate-cursor" coll)
+      (%mongo-aggregate (mongo:%client coll) (mongo:%db coll) (mongo:%name coll)
+                        (mongo:%vector stages)
+                        (mongo:%optional "mongo:aggregate-cursor" opts '())))
+
+    ;;@doc (mongo:find-columns coll filter columns . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Read some fields of the documents that match `filter` by column: a list
+    ;; of `(name type values)`, one for each name in `columns`, where `values` is
+    ;; a vector with one entry per document. Much faster than `mongo:find` for
+    ;; large numeric data. A name can be a path, such as "fill.px" or
+    ;; "fills.0.px". `type` is `int`, `double`, `date` (epoch milliseconds) or
+    ;; `string`, the narrowest that holds the whole column: integers among
+    ;; doubles become doubles, and other types and mixtures become text.
+    ;; Missing fields and nulls are #f. Takes the options of `mongo:find`,
+    ;; except `projection`, `ordered` and `exact-types`.
+    ;;@example
+    ;; (mongo:find-columns trades '() '("sym" "px" "qty") '((sort . (("time" . 1)))))
+    (defun mongo:find-columns (coll filter columns . opts)
+      (mongo:%coll "mongo:find-columns" coll)
+      (%mongo-find-columns (mongo:%client coll) (mongo:%db coll) (mongo:%name coll)
+                           filter (mongo:%vector columns)
+                           (mongo:%optional "mongo:find-columns" opts '())))
+
+    ;; ---- Transactions and cancelling ----
+
+    ;;@doc (mongo:with-session client proc . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Start a session, call `proc` with it, and end it afterwards, also after
+    ;; an error. Returns what `proc` returns. Operations run in the session when
+    ;; they are given the option `session`; they then see each other's writes,
+    ;; also on a replica set's secondaries. A session uses one connection, and
+    ;; only the actor that started it can use it. Options:
+    ;; `causal-consistency` (#t) and `snapshot`, for reads that all see the data
+    ;; as it was at one moment.
+    ;;@example
+    ;; (mongo:with-session client
+    ;;   (lambda (session) (mongo:find trades '() (list (cons 'session session)))))
+    (defun mongo:with-session (client proc . opts)
+      (let ((session (%mongo-session-start client (mongo:%optional "mongo:with-session" opts '()))))
+        (dynamic-wind
+          (lambda () #t)
+          (lambda () (proc session))
+          (lambda () (%mongo-session-end! session)))))
+
+    ;;@doc (mongo:with-transaction client proc . opts)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Call `proc` with a session that has a transaction open, and commit it
+    ;; when `proc` returns. Any error, or leaving `proc` in another way, undoes
+    ;; it. Only operations given the option `session` are part of it. When it
+    ;; conflicts with another write, `proc` is called again from the start, so
+    ;; it should do nothing that must not happen twice. Returns what `proc`
+    ;; returns. Needs a replica set. Options: `timeout-ms` (120000), for how
+    ;; long to try again, `max-commit-time-ms`, `read-concern` and
+    ;; `write-concern`.
+    ;;@example
+    ;; (mongo:with-transaction client
+    ;;   (lambda (session)
+    ;;     (let ((in (list (cons 'session session))))
+    ;;       (mongo:insert-one! trades (hash-map "sym" "ES" "qty" 2) in)
+    ;;       (mongo:update-one! positions (hash-map "_id" "ES")
+    ;;                          (hash-map "$inc" (hash-map "qty" 2)) in))))
+    (defun mongo:with-transaction (client proc . opts)
+      (let ((options (mongo:%optional "mongo:with-transaction" opts '())))
+        (mongo:with-session client
+          (lambda (session)
+            (letrec ((try (lambda ()
+                            (let ((done #f) (result #f))
+                              (catch 'mongo:write-conflict
+                                (begin
+                                  (%mongo-txn-start! session options)
+                                  (set! result (proc session))
+                                  (%mongo-txn-commit! session)
+                                  (set! done #t)))
+                              (if done
+                                  result
+                                  (begin
+                                    (%mongo-txn-retry! session)
+                                    (try)))))))
+              (try))))))
+
+    ;;@doc (mongo:cancel-token client)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return a token that can stop operations: give it to them as the option
+    ;; `cancel`, and call `mongo:cancel!` with it. It can be sent to other
+    ;; actors, and is freed when the client is closed.
+    ;;@example
+    ;; (define token (mongo:cancel-token client))
+    (defun mongo:cancel-token (client) (%mongo-cancel-token client))
+
+    ;;@doc (mongo:cancel! token)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Stop the operations that run with this token, from any actor. They raise
+    ;; `mongo:cancelled`, and so does every later one that is given the token.
+    ;; Returns #f when one was still running after 5 seconds. What a write had
+    ;; already changed stays changed, unless it was in a transaction. Atlas
+    ;; Free and Flex clusters do not support this.
+    ;;@example
+    ;; (mongo:cancel! token)
+    (defun mongo:cancel! (token) (%mongo-cancel! token))
+
+    ;; ---- BSON types ----
+    ;;
+    ;; Types Eta has none for are vectors that start with a mongo: symbol. They
+    ;; compare with equal?, work as hash-map keys and can be sent to actors.
+
+    ;;@doc (mongo:oid . hex)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return the ObjectId written as 24 hexadecimal digits, or a new one.
+    ;;@example
+    ;; (mongo:oid "66e0c4a1f2b3c4d5e6f70819")
+    (defun mongo:oid hex
+      (vector 'mongo:oid
+              (if (null? hex)
+                  (%mongo-oid-new)
+                  (%mongo-oid-parse (mongo:%optional "mongo:oid" hex #f)))))
+
+    ;;@doc (mongo:oid? value)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return whether `value` is an ObjectId.
+    ;;@example
+    ;; (mongo:oid? (mongo:oid))
+    (defun mongo:oid? (value) (mongo:%tagged? value 'mongo:oid 2))
+
+    ;;@doc (mongo:oid->string oid)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return an ObjectId as 24 hexadecimal digits.
+    ;;@example
+    ;; (mongo:oid->string (mongo:oid))
+    (defun mongo:oid->string (oid)
+      (%mongo-oid->string (vector-ref (mongo:%check "mongo:oid->string" oid 'mongo:oid 2) 1)))
+
+    ;;@doc (mongo:oid-timestamp oid)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return when an ObjectId was made, in epoch milliseconds. ObjectIds keep
+    ;; whole seconds.
+    ;;@example
+    ;; (mongo:oid-timestamp (mongo:oid))
+    (defun mongo:oid-timestamp (oid)
+      (%mongo-oid-timestamp
+        (vector-ref (mongo:%check "mongo:oid-timestamp" oid 'mongo:oid 2) 1)))
+
+    ;;@doc (mongo:date epoch-ms)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return a BSON date from epoch milliseconds, as `time:now-ms` gives them.
+    ;;@example
+    ;; (mongo:date 0)
+    (defun mongo:date (epoch-ms) (vector 'mongo:date epoch-ms))
+
+    ;;@doc (mongo:date? value)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return whether `value` is a BSON date.
+    ;;@example
+    ;; (mongo:date? (mongo:date 0))
+    (defun mongo:date? (value) (mongo:%tagged? value 'mongo:date 2))
+
+    ;;@doc (mongo:date->epoch-ms date)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return a BSON date as epoch milliseconds.
+    ;;@example
+    ;; (mongo:date->epoch-ms (mongo:date 0))
+    (defun mongo:date->epoch-ms (date)
+      (vector-ref (mongo:%check "mongo:date->epoch-ms" date 'mongo:date 2) 1))
+
+    ;;@doc (mongo:int64 n)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return an integer that is stored as an int64, even if an int32 can hold
+    ;; it.
+    ;;@example
+    ;; (mongo:int64 5)
+    (defun mongo:int64 (n) (vector 'mongo:int64 n))
+
+    ;;@doc (mongo:int64? value)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return whether `value` was made by `mongo:int64`.
+    ;;@example
+    ;; (mongo:int64? (mongo:int64 5))
+    (defun mongo:int64? (value) (mongo:%tagged? value 'mongo:int64 2))
+
+    ;;@doc (mongo:int64->integer value)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return the integer in a `mongo:int64`. An integer is returned as it is,
+    ;; since `exact-types` marks only the int64s that an int32 can hold.
+    ;;@example
+    ;; (mongo:int64->integer (mongo:int64 5))
+    (defun mongo:int64->integer (value)
+      (if (integer? value)
+          value
+          (vector-ref (mongo:%check "mongo:int64->integer" value 'mongo:int64 2) 1)))
+
+    ;;@doc (mongo:decimal text)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return the Decimal128 written in `text`, exactly: "1.10" keeps its zero.
+    ;;@example
+    ;; (mongo:decimal "1.10")
+    (defun mongo:decimal (text) (vector 'mongo:decimal (%mongo-decimal-parse text)))
+
+    ;;@doc (mongo:decimal? value)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return whether `value` is a Decimal128.
+    ;;@example
+    ;; (mongo:decimal? (mongo:decimal "1.10"))
+    (defun mongo:decimal? (value) (mongo:%tagged? value 'mongo:decimal 2))
+
+    ;;@doc (mongo:decimal->string decimal)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return a Decimal128 as text.
+    ;;@example
+    ;; (mongo:decimal->string (mongo:decimal "1.10"))
+    (defun mongo:decimal->string (decimal)
+      (%mongo-decimal->string
+        (vector-ref (mongo:%check "mongo:decimal->string" decimal 'mongo:decimal 2) 1)))
+
+    ;;@doc (mongo:binary bytes . subtype)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return BSON binary data from a bytevector. The subtype is 0 unless
+    ;; given.
+    ;;@example
+    ;; (mongo:binary bytes 4)
+    (defun mongo:binary (bytes . subtype)
+      (vector 'mongo:binary (mongo:%optional "mongo:binary" subtype 0) bytes))
+
+    ;;@doc (mongo:binary? value)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return whether `value` is BSON binary data.
+    ;;@example
+    ;; (mongo:binary? value)
+    (defun mongo:binary? (value) (mongo:%tagged? value 'mongo:binary 3))
+
+    ;;@doc (mongo:timestamp seconds increment)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return a BSON timestamp, a type MongoDB uses internally. For times in
+    ;; your own documents use `mongo:date`.
+    ;;@example
+    ;; (mongo:timestamp 1765843200 1)
+    (defun mongo:timestamp (seconds increment) (vector 'mongo:timestamp seconds increment))
+
+    ;;@doc (mongo:timestamp? value)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return whether `value` is a BSON timestamp.
+    ;;@example
+    ;; (mongo:timestamp? (mongo:timestamp 0 1))
+    (defun mongo:timestamp? (value) (mongo:%tagged? value 'mongo:timestamp 3))
+
+    ;;@doc (mongo:regex pattern . flags)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return a regular expression for use in a filter. `flags` is a string of
+    ;; the letters `i`, `l`, `m`, `s`, `u` and `x`.
+    ;;@example
+    ;; (mongo:regex "^es" "i")
+    (defun mongo:regex (pattern . flags)
+      (vector 'mongo:regex pattern (mongo:%optional "mongo:regex" flags "")))
+
+    ;;@doc (mongo:regex? value)
+    ;;@category DB
+    ;;@module db.mongodb
+    ;; Return whether `value` is a BSON regular expression.
+    ;;@example
+    ;; (mongo:regex? (mongo:regex "^es"))
+    (defun mongo:regex? (value) (mongo:%tagged? value 'mongo:regex 3))))

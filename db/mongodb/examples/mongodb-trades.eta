@@ -1,0 +1,73 @@
+;;; mongodb-trades.eta -- store fills, keep positions, and analyse them.
+;;;
+;;; Reads the server's URI from ETA_MONGODB_URI. Transactions need a replica
+;;; set; one node is enough. Uses the database "eta_example", and drops it.
+
+(module mongodb_trades
+  (import std.io)
+  (import std.os)
+  (import std.collections)
+  (import std.stats)
+  (import db.mongodb)
+  (begin
+
+    (define db "eta_example")
+
+    (defun fill (id sym side qty px)
+      (hash-map "_id" id "sym" sym "side" side "qty" qty "px" px))
+
+    (define fills
+      (list (fill 1 "ES" "buy" 2 5021.25) (fill 2 "ES" "sell" 2 5030.5)
+            (fill 3 "NQ" "buy" 1 17880.5) (fill 4 "NQ" "sell" 1 17850.0)
+            (fill 5 "ES" "buy" 4 5027.75) (fill 6 "ES" "sell" 4 5029.0)))
+
+    ;; Store a fill and change the position, both or neither.
+    (defun book! (client f)
+      (mongo:with-transaction client
+        (lambda (session)
+          (let ((in (list (cons 'session session)))
+                (signed (if (equal? (hash-map-ref f "side") "buy")
+                            (hash-map-ref f "qty")
+                            (- 0 (hash-map-ref f "qty")))))
+            (mongo:insert-one! (mongo:collection client db "fills") f in)
+            (mongo:update-one! (mongo:collection client db "positions")
+                               (hash-map "_id" (hash-map-ref f "sym"))
+                               (hash-map "$inc" (hash-map "qty" signed))
+                               (cons '(upsert . #t) in))))))
+
+    ;; What each symbol made: sales less purchases.
+    (define pnl-stages
+      (list
+        (hash-map "$group"
+          (hash-map "_id" "$sym"
+                    "pnl" (hash-map "$sum"
+                            (hash-map "$multiply"
+                              (vector "$qty" "$px"
+                                      (hash-map "$cond"
+                                        (vector (hash-map "$eq" (vector "$side" "buy")) -1 1)))))))
+        ;; An alist, because the order of the keys matters in a sort
+        (hash-map "$sort" '(("pnl" . -1) ("_id" . 1)))))
+
+    (defun analyse (client)
+      (let ((trades (mongo:collection client db "fills")))
+        (mongo:create-index! trades '(("sym" . 1) ("px" . -1)))
+        (for-each (lambda (f) (book! client f)) fills)
+
+        (println "P&L by symbol:")
+        (for-each
+          (lambda (row) (println (list (hash-map-ref row "_id") (hash-map-ref row "pnl"))))
+          (mongo:aggregate trades pnl-stages))
+
+        (println (list "open positions:"
+                       (mongo:count (mongo:collection client db "positions")
+                                    (hash-map "qty" (hash-map "$ne" 0)))))
+
+        ;; One vector of prices, without a hash map for each document
+        (let* ((columns (mongo:find-columns trades (hash-map "sym" "ES") '("px")))
+               (prices (vector->list (car (cdr (cdr (car columns)))))))
+          (println (list "ES mean price:" (stats:mean prices))))
+
+        (mongo:command client db '((dropDatabase . 1)))
+        (println "done")))
+
+    (mongo:with-client (or (os:getenv "ETA_MONGODB_URI") "mongodb://localhost:27017") analyse)))
