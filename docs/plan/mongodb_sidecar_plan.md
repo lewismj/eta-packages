@@ -764,7 +764,7 @@ three):
 6. Release checklist: one line, "check mongo-c-driver advisories;
    bump pin if any".
 7. `eta.toml` says `license = "Apache-2.0"`, matching `LICENSE.txt`. The
-   other four manifests in the repository say MIT (§11.1, problem 6).
+   other three manifests in the repository said MIT (§11.1, problem 6).
 
 ---
 
@@ -871,7 +871,7 @@ were found by reading the source in the `eta` repository. Problems
 | 3 | A missed GC root in the codec corrupts data, rarely and silently | All allocation goes through `ValueBuilder`, checked by forced collections (§5.2) | M1 | U3 |
 | 4 | A running operation can't be cancelled; `pool:cancel!` only drops queued jobs | Cancel tokens built on `killSessions` (§4, item 9) | M3 | E14 |
 | 5 | Open cursors can use up the pool and block forever | The registry counts clients, with a timed wait (§4, item 5) | M1 | E11 |
-| 6 | Four manifests (`eta-duckdb`, `eta-lightgbm`, `eta-http`, `hello_world`) say MIT, but `LICENSE.txt` and the README say Apache 2.0 | Set all of them to `Apache-2.0`. Published tags keep the old text; each package is corrected from its next release | M3 | review |
+| 6 | Three manifests (`eta-duckdb`, `eta-lightgbm`, `eta-http`) said MIT, but `LICENSE.txt` and the README say Apache 2.0 | Set all of them to `Apache-2.0`. Published tags keep the old text; each package is corrected from its next release | M3 | review |
 | 7 | macOS: Secure Transport is deprecated by Apple and has no TLS 1.3 | Build macOS with OpenSSL (below) | first macOS release | TLS connection test on macOS |
 
 **macOS TLS.** No package ships a macOS build today, so nothing is blocked.

@@ -9,7 +9,6 @@ by a C++ sidecar library, each in its own folder and released on its own.
 | `eta-mongodb` | [`db/mongodb`](db/mongodb) | `db.mongodb` | [MongoDB](https://www.mongodb.com) client, on its C driver |
 | `eta-lightgbm` | [`ml/lightgbm`](ml/lightgbm) | `ml.lightgbm` | [LightGBM](https://github.com/microsoft/LightGBM), gradient boosting |
 | `eta-http` | [`net/http`](net/http) | `net.http` | [libcurl](https://curl.se), an HTTP client |
-| `hello_world` | [`example/hello-world`](example/hello-world) | `hello_world` | a pure-Eta example package |
 
 ## What a package is
 
@@ -116,7 +115,6 @@ db/duckdb/       eta-duckdb: eta.toml, src/ (Eta and C++), tests/, cmake/
 db/mongodb/      eta-mongodb, with examples/
 ml/lightgbm/     eta-lightgbm, with examples/
 net/http/        eta-http, with examples/ (run by its smoke test)
-example/         hello-world, a pure-Eta package
 docs/            package guides; docs/plan/ for packages being designed
 cmake/           EtaVersion.cmake
 scripts/         release-package.*
