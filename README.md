@@ -50,7 +50,7 @@ released on its own.
 
 A sidecar links Eta's runtime and uses its internal headers, so it runs only
 on the Eta minor release it was built against. Each `eta.toml` says so
-(`[compatibility] eta = ">=0.4.0, <0.5"`), and a new Eta minor release means
+(`[compatibility] eta = ">=0.4.4, <0.5"`), and a new Eta minor release means
 new package releases. The Eta version is set once, in
 [`cmake/EtaVersion.cmake`](cmake/EtaVersion.cmake).
 

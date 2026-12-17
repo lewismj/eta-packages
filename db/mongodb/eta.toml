@@ -5,7 +5,7 @@ license = "Apache-2.0"
 description = "MongoDB client for Eta (db.mongodb), backed by the MongoDB C driver."
 
 [compatibility]
-eta = ">=0.4.0, <0.5"
+eta = ">=0.4.4, <0.5"
 
 [native]
 kind = "sidecar"

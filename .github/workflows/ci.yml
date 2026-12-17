@@ -13,7 +13,7 @@ on:
 env:
   # The Eta release the packages build against: keep it in step with
   # cmake/EtaVersion.cmake (same major.minor).
-  ETA_RELEASE: v0.4.0
+  ETA_RELEASE: v0.4.4
 
 jobs:
   linux:

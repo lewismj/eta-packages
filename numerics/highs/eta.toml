@@ -4,7 +4,7 @@ version = "0.1.0"
 license = "MIT"
 
 [compatibility]
-eta = ">=0.4.0, <0.5"
+eta = ">=0.4.4, <0.5"
 
 [native]
 kind = "sidecar"
@@ -58,7 +58,7 @@ url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.1.0/et
 [[native.targets]]
 triple = "x86_64-unknown-linux-gnu"
 artifact = "libs/amd64/libeta_highs.so"
-sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+sha256 = "d4b29ff0840c6abb56f5d7913e482901028c2991e01804c0c3f3a415e0795317"
 url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.1.0/libeta_highs-x86_64-unknown-linux-gnu.so"
 
 [[native.targets]]

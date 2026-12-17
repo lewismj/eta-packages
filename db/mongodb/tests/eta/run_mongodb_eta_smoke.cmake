@@ -31,7 +31,7 @@ version = \"0.1.0\"
 license = \"Apache-2.0\"
 
 [compatibility]
-eta = \">=0.4.0, <0.5\"
+eta = \">=0.4.4, <0.5\"
 
 [dependencies]
 eta-mongodb = { path = \"../mongodb\" }
