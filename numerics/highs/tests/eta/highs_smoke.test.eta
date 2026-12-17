@@ -1,0 +1,223 @@
+;;; highs_smoke.test.eta -- optim.highs as a program uses it.
+
+(module optim.highs.tests.smoke
+  (import std.core)
+  (import std.test)
+  (import std.actor)
+  (import std.collections)
+  (import std.fs)
+  (import optim.highs)
+  (begin
+
+    ;; max 3x + 5y, x <= 4, 2y <= 12, 3x + 2y <= 18: 36 at (2, 6).
+    (defun textbook ()
+      (let* ((m (highs:make-model 'max))
+             (x (highs:add-var! m 0 #f 3))
+             (y (highs:add-var! m 0 #f 5)))
+        (highs:add-le! m 4 (list (cons x 1)))
+        (highs:add-le! m 12 (list (cons y 2)))
+        (highs:add-le! m 18 (list (cons x 3) (cons y 2)))
+        m))
+
+    (defun solved (m) (highs:objective (highs:solve m)))
+
+    ;; The tag of the error that `thunk` raises, or 'none.
+    (defun error-tag (thunk)
+      (let ((r (catch (begin (thunk) 'none))))
+        (if (pair? r) (cadr r) r)))
+
+    ;; Four rules for three holdings: in all 1; each at most 0.4; the first two
+    ;; at least 0.7; the second and third at least 0.7. The last three clash
+    ;; with the first only together with the cap on the second.
+    (defun rules (cap)
+      (let* ((m (highs:make-model))
+             (a (highs:add-vars! m 3 0 1 1)))
+        (highs:add-eq! m 1 (vector 1 1 1))
+        (highs:add-rows! m (list (list #f cap (list (cons 0 1)))
+                                 (list #f cap (list (cons 1 1)))
+                                 (list #f cap (list (cons 2 1)))))
+        (highs:add-ge! m 0.7 (list (cons 0 1) (cons 1 1)))
+        (highs:add-ge! m 0.7 (list (cons 1 1) (cons 2 1)))
+        (highs:add-le! m 0.9 (list (cons 0 1)))
+        m))
+    (define rule-groups (list 0 (list 1 2 3) 4 5 6))
+
+    (define suite
+      (make-group
+        "optim.highs"
+        (list
+          (make-test "the version is the pinned one"
+            (lambda () (assert-equal "1.16.1" (highs:version))))
+
+          (make-test "a linear model"
+            (lambda ()
+              (let ((s (highs:solve (textbook))))
+                (assert-true (highs:optimal? s))
+                (assert-approx-equal 36.0 (highs:objective s) 1e-9)
+                (assert-approx-equal 2.0 (highs:value s 0) 1e-9)
+                (assert-approx-equal 1.5 (vector-ref (highs:duals s) 1) 1e-9)
+                (assert-equal #f (highs:gap s)))))
+
+          (make-test "a model changes between solves"
+            (lambda ()
+              (let ((m (textbook)))
+                (solved m)
+                (highs:set-range! m 2 #f 20)
+                (assert-approx-equal 38.0 (solved m) 1e-9)
+                (highs:set-bounds! m 1 0 5)
+                (assert-approx-equal 35.0 (solved m) 1e-9)
+                (highs:set-coefficient! m 0 0 2)
+                (highs:set-cost! m 0 1)
+                (highs:set-offset! m 10)
+                (assert-approx-equal 37.0 (solved m) 1e-9)
+                (highs:delete-rows! m '(0 2))
+                (assert-equal 1 (highs:num-rows m))
+                (assert-equal 'unbounded (highs:status (highs:solve m)))
+                (highs:delete-vars! m '(0))
+                (assert-approx-equal 35.0 (solved m) 1e-9))))
+
+          (make-test "whole numbers, yes or no, and nothing or enough"
+            (lambda ()
+              (let* ((m (highs:make-model 'max))
+                     (a (highs:add-binary-var! m 60))
+                     (b (highs:add-binary-var! m 100))
+                     (c (highs:add-int-var! m 0 1 120)))
+                (highs:add-le! m 50 (vector 10 20 30))
+                (let ((s (highs:solve m)))
+                  (assert-approx-equal 220.0 (highs:objective s) 1e-6)
+                  (assert-equal #f (highs:duals s))
+                  (assert-true (number? (highs:gap s)))
+                  (highs:set-start! m (highs:values s))
+                  (assert-approx-equal 220.0 (solved m) 1e-6)))
+              (let* ((m (highs:make-model))
+                     (w (highs:add-semi-var! m 0.5 2 1)))
+                (assert-approx-equal 0.0 (solved m) 1e-9)
+                (highs:add-ge! m 0.1 (list (cons w 1)))
+                (assert-approx-equal 0.5 (solved m) 1e-9))))
+
+          (make-test "least variance, from a matrix or a list"
+            (lambda ()
+              (let ((m (highs:make-model)) (w (/ 0.084 0.118)))
+                (highs:add-vars! m 2 0 1 0)
+                (highs:add-eq! m 1 (vector 1 1))
+                (highs:set-quadratic! m (vector (vector 0.04 0.006) (vector 0.006 0.09)))
+                (assert-approx-equal w (highs:value (highs:solve m) 0) 1e-6)
+                (highs:set-quadratic! m '((0 0 0.04) (0 1 0.006) (1 1 0.09)))
+                (assert-approx-equal w (highs:value (highs:solve m) 0) 1e-6)
+                (assert-equal 'highs:invalid
+                  (error-tag (lambda ()
+                               (highs:set-quadratic! m (vector (vector 1 2) (vector 3 1))))))
+                (highs:set-quadratic! m '((0 0 1) (0 1 2) (1 1 1)))
+                (assert-equal 'highs:invalid (error-tag (lambda () (highs:solve m)))))))
+
+          (make-test "a conflict is named, and nothing is blamed that need not be"
+            (lambda ()
+              (assert-equal #f (highs:find-conflict (rules 0.4) rule-groups))
+              (let ((m (rules 0.35)))
+                (assert-equal 'infeasible (highs:status (highs:solve m)))
+                (let ((clash (highs:find-conflict m rule-groups)))
+                  (assert-true (pair? clash))
+                  ;; None to spare: drop any one and the rest can be met.
+                  (for-each
+                    (lambda (i)
+                      (assert-equal #f
+                        (highs:find-conflict
+                          (let ((c (highs:copy-model m)))
+                            (for-each
+                              (lambda (j)
+                                (if (or (= j i) (not (member j clash)))
+                                    (for-each (lambda (r) (highs:set-range! c r #f #f))
+                                              (let ((g (list-ref rule-groups j)))
+                                                (if (pair? g) g (list g))))
+                                    #f))
+                              '(0 1 2 3 4))
+                            c)
+                          rule-groups)))
+                    clash))
+                ;; The model itself is as it was.
+                (assert-equal 'infeasible (highs:status (highs:solve m))))))
+
+          (make-test "the proof that there is no answer adds up"
+            (lambda ()
+              (let ((m (highs:make-model)))
+                (highs:add-vars! m 2 0 (vector 0.6 0.3) 0)
+                (highs:add-eq! m 1 (vector 1 1))
+                (assert-equal 'infeasible (highs:status (highs:solve m)))
+                (let ((c (highs:certificate m)))
+                  (assert-approx-equal 1.0 (hash-map-ref c 'least) 1e-9)
+                  (assert-approx-equal 0.9 (hash-map-ref c 'most) 1e-9))
+                (highs:set-bounds! m 1 0 0.5)
+                (highs:solve m)
+                (assert-equal #f (highs:certificate m)))))
+
+          (make-test "options"
+            (lambda ()
+              (let ((m (highs:make-model)))
+                (highs:set-option! m 'time-limit 30)
+                (assert-equal 30.0 (highs:option m 'time-limit))
+                (assert-equal 1 (highs:option m 'threads))
+                (highs:set-option! m 'presolve 'off)
+                (assert-equal "off" (highs:option m 'presolve))
+                (assert-equal 'highs:invalid
+                              (error-tag (lambda () (highs:set-option! m 'time-limt 30)))))))
+
+          (make-test "mistakes are errors that can be caught"
+            (lambda ()
+              (let ((m (textbook)))
+                (assert-equal 'highs:invalid
+                              (error-tag (lambda () (highs:add-le! m 1 (list (cons 7 1))))))
+                (assert-equal 'highs:invalid
+                              (error-tag (lambda () (highs:add-le! m 1 (vector 1 2 3)))))
+                (assert-equal 'highs:invalid (error-tag (lambda () (highs:add-le! m 1 '(1 2)))))
+                (assert-equal 'highs:invalid (error-tag (lambda () (highs:solve 'm))))
+                (assert-equal 'highs:solver
+                              (error-tag (lambda () (highs:read-model "no-such-file.mps"))))
+                (assert-approx-equal 36.0 (solved m) 1e-9))))
+
+          (make-test "files and names"
+            (lambda ()
+              (let ((m (textbook)) (path (string-append (fs:temp-file) ".lp")))
+                (highs:name-var! m 0 "doors")
+                (highs:name-row! m 2 "plant3")
+                (highs:write-model m path)
+                (let ((read (highs:read-model path)))
+                  (fs:delete-file path)
+                  (assert-approx-equal 36.0 (solved read) 1e-9)
+                  (assert-true (number? (highs:find-var read "doors")))
+                  (assert-true (number? (highs:find-row read "plant3")))
+                  (assert-equal #f (highs:find-var read "windows"))))))
+
+          (make-test "a basis starts another model"
+            (lambda ()
+              (let ((m (textbook)) (other (textbook)))
+                (solved m)
+                (highs:set-basis! other (highs:basis m))
+                (let ((s (highs:solve other)))
+                  (assert-approx-equal 36.0 (highs:objective s) 1e-9)
+                  (assert-equal 0 (highs:iterations s))))))
+
+          (make-test "a model as data, solved by another actor"
+            (lambda ()
+              (let ((m (textbook)) (me (self)))
+                (highs:set-option! m 'time-limit 30)
+                (let ((data (highs:model->data m)))
+                  (assert-equal 30.0 (highs:option (highs:data->model data) 'time-limit))
+                  (spawn (lambda () (send me (highs:solve (highs:data->model data)))))
+                  (assert-approx-equal 36.0 (highs:objective (receive-after 10000)) 1e-9)))))
+
+          (make-test "several actors solve at once"
+            (lambda ()
+              (let ((me (self)))
+                (for-each
+                  (lambda (i)
+                    (spawn (lambda ()
+                             (let ((m (highs:make-model)))
+                               (highs:add-vars! m 50 0 10 1)
+                               (highs:add-ge! m (+ 100 i) (make-vector 50 1))
+                               (send me (- (highs:objective (highs:solve m)) i))))))
+                  '(1 2 3 4 5 6 7 8))
+                (for-each
+                  (lambda (i) (assert-approx-equal 100.0 (receive-after 20000) 1e-6))
+                  '(1 2 3 4 5 6 7 8))))))))
+
+    (print-tap (run suite))))

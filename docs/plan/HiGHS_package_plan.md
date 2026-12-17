@@ -1,5 +1,12 @@
 # HiGHS Native Package Plan
 
+> **Superseded, 2026-12-17.** The package is built:
+> [`numerics/highs`](../../numerics/highs/README.md). It differs from this plan:
+> HiGHS 1.16.1 and not 1.11.0; every function has the `highs:` prefix; it uses
+> HiGHS's C interface; it keeps a model in HiGHS between solves; and it finds
+> clashing rows itself, because HiGHS's own search is a prototype. The rest is
+> kept as a record.
+
 [Back to README](../../README.md) ·
 [Stdlib Reference](../stdlib.md) ·
 [Architecture](../architecture.md) ·

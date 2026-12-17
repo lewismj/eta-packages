@@ -1,0 +1,130 @@
+;;; mandate.eta -- The cheapest trades that bring a portfolio within its rules,
+;;; what to do about a rule that is not linear, and which rules clash.
+;;;
+;;; The companies and the numbers are made up.
+
+(module mandate
+  (import std.core)
+  (import std.collections)
+  (import std.io)
+  (import optim.highs)
+  (begin
+
+    (define names   (vector "Alder" "Birch" "Cedar" "Dogwood" "Elm" "Fir" "Ginkgo" "Hazel"))
+    (define today   (vector 0.30 0.20 0.16 0.12 0.10 0.06 0.04 0.02))
+    (define market  (vector 0.15 0.15 0.15 0.15 0.10 0.10 0.10 0.10))
+    (define europe? (vector #t #f #f #t #f #t #f #t))
+    (define beta    (vector 1.3 0.8 1.1 0.9 1.2 0.7 1.0 1.0))
+    (define own     (vector 0.22 0.25 0.20 0.28 0.24 0.26 0.30 0.27)) ; own risk, a year
+    (define market-risk 0.16)
+    (define n (vector-length names))
+
+    (defun percent (x) (string-append (number->string (/ (round (* 1000 x)) 10.0)) "%"))
+
+    ;; (i . (f i)) for every holding: a row's coefficients.
+    (defun each (f) (map (lambda (i) (cons i (f i))) (iota n)))
+
+    ;; The rules are added in this order, and these are the rows each takes.
+    (define rules '("at most 22% in one" "at least 45% in Europe"
+                    "tracking error at most 6%"))
+
+    ;; Weights are variables 0 to n-1, then what is bought, then what is sold.
+    ;; The objective is the trading, so the model finds the least that will do.
+    (defun make-mandate (cap europe)
+      (let ((m (highs:make-model)))
+        (highs:add-vars! m n 0 1 0)
+        (highs:add-vars! m (* 2 n) 0 1 1)
+        (highs:add-eq! m 1 (each (lambda (i) 1)))
+        (for-each
+          (lambda (i)
+            (highs:add-eq! m (vector-ref today i)
+                           (list (cons i 1) (cons (+ n i) -1) (cons (+ n n i) 1))))
+          (iota n))
+        (let* ((cap-row (highs:add-rows! m (map (lambda (i) (list #f cap (list (cons i 1))))
+                                                (iota n))))
+               (europe-row (highs:add-ge! m europe
+                                          (each (lambda (i) (if (vector-ref europe? i) 1 0))))))
+          (list m (map (lambda (i) (+ cap-row i)) (iota n)) (list europe-row)))))
+
+    ;; Tracking error is the length of a vector: the risk from beta, then each
+    ;; holding's own. Its square is a sum of squares, and a square is never below
+    ;; any of its tangents. So give each part y a variable t, hold t above some
+    ;; tangents of y*y, and hold the sum of the t to the limit. Solve; where a t
+    ;; is below its y*y, add the tangent there; solve again. The model stays in
+    ;; HiGHS, so each solve starts from the last.
+    (defun add-tracking-error! (m limit)
+      (let* ((parts (+ n 1))
+             (y (highs:add-vars! m parts (- limit) limit 0))
+             (t (highs:add-vars! m parts 0 #f 0))
+             (risk-of (lambda (part i)
+                        (cond ((= part 0) (* market-risk (vector-ref beta i)))
+                              ((= part (+ i 1)) (vector-ref own i))
+                              (#t 0)))))
+        (for-each
+          (lambda (part)
+            (highs:add-eq! m
+              (foldl + 0 (map (lambda (i) (* (risk-of part i) (vector-ref market i))) (iota n)))
+              (cons (cons (+ y part) -1) (each (lambda (i) (risk-of part i))))))
+          (iota parts))
+        (list y t parts limit
+              (highs:add-le! m (* limit limit)
+                             (map (lambda (part) (cons (+ t part) 1)) (iota parts))))))
+
+    (defun square (x) (* x x))
+
+    (defun tracking-error (s te)
+      (sqrt (foldl + 0 (map (lambda (part) (square (highs:value s (+ (car te) part))))
+                            (iota (list-ref te 2))))))
+
+    ;; Returns the solution and the number of solves it took.
+    (defun solve-within! (m te)
+      (let ((y (list-ref te 0)) (t (list-ref te 1)) (parts (list-ref te 2))
+            (limit (list-ref te 3)))
+        (let loop ((solves 1))
+          (let ((s (highs:solve m)))
+            (if (or (not (highs:optimal? s)) (<= (tracking-error s te) (* limit 1.0001)))
+                (list s solves)
+                (begin
+                  (for-each
+                    (lambda (part)
+                      (let ((at (highs:value s (+ y part))))
+                        ;; t >= at^2 + 2 at (y - at)
+                        (highs:add-ge! m (- (square at))
+                                       (list (cons (+ t part) 1)
+                                             (cons (+ y part) (* -2 at))))))
+                    (iota parts))
+                  (loop (+ solves 1))))))))
+
+    ;; ---- The cheapest trades ----
+
+    (let* ((made (make-mandate 0.22 0.45))
+           (m (car made))
+           (te (add-tracking-error! m 0.06))
+           (answer (solve-within! m te))
+           (s (car answer)))
+      (println "The least trading that meets every rule:")
+      (for-each
+        (lambda (i)
+          (let ((trade (- (highs:value s i) (vector-ref today i))))
+            (when (> (abs trade) 0.00005)
+              (println (string-append "  " (if (> trade 0) "buy  " "sell ")
+                                      (percent (abs trade)) " " (vector-ref names i))))))
+        (iota n))
+      (println (string-append "  tracking error " (percent (tracking-error s te)) ", after "
+                              (number->string (cadr answer)) " solves")))
+
+    ;; ---- Rules that clash ----
+
+    (let* ((made (make-mandate 0.22 0.95))
+           (m (car made))
+           (te (add-tracking-error! m 0.06))
+           (s (car (solve-within! m te)))
+           (groups (list (cadr made) (caddr made) (list-ref te 4))))
+      (println (string-append "With at least 95% in Europe: "
+                              (symbol->string (highs:status s))))
+      (println "  These cannot all be met, and any one fewer can:")
+      (for-each (lambda (i) (println (string-append "  - " (if (= i 1) "at least 95% in Europe"
+                                                             (list-ref rules i)))))
+                (highs:find-conflict m groups)))
+
+    (println "done")))

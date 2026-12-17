@@ -12,8 +12,8 @@
 #      build records the host sidecar's sha256 in eta.toml;
 #   3. runs the package's tests;
 #   4. copies the host sidecar to dist/<name>-<triple><ext>, the release asset
-#      its url names. For mongodb it also copies the licence notices of the C
-#      driver that the sidecar contains.
+#      its url names. For mongodb and highs it also copies the licence notices
+#      of the library that the sidecar contains.
 #
 # Run it on each platform the release covers (Windows, then Linux/WSL), so
 # eta.toml holds every platform's sha256. Then, by hand: commit eta.toml, tag
@@ -23,7 +23,7 @@ cmake_minimum_required(VERSION 3.28)
 
 foreach(_var PACKAGE VERSION)
     if(NOT DEFINED ${_var} OR "${${_var}}" STREQUAL "")
-        message(FATAL_ERROR "Usage: cmake -DPACKAGE=<duckdb|lightgbm|http|mongodb> -DVERSION=<x.y.z> -P ${CMAKE_SCRIPT_MODE_FILE}")
+        message(FATAL_ERROR "Usage: cmake -DPACKAGE=<duckdb|lightgbm|http|mongodb|highs> -DVERSION=<x.y.z> -P ${CMAKE_SCRIPT_MODE_FILE}")
     endif()
 endforeach()
 if(NOT VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
@@ -40,8 +40,10 @@ elseif(PACKAGE STREQUAL "http")
     set(package_dir "net/http")
 elseif(PACKAGE STREQUAL "mongodb")
     set(package_dir "db/mongodb")
+elseif(PACKAGE STREQUAL "highs")
+    set(package_dir "numerics/highs")
 else()
-    message(FATAL_ERROR "Unknown package '${PACKAGE}': expected duckdb, lightgbm, http or mongodb")
+    message(FATAL_ERROR "Unknown package '${PACKAGE}': expected duckdb, lightgbm, http, mongodb or highs")
 endif()
 set(target "eta_${PACKAGE}")
 set(tag "${PACKAGE}-v${VERSION}")
@@ -164,6 +166,11 @@ if(PACKAGE STREQUAL "mongodb")
         file(COPY_FILE "${BUILD_DIR}/_deps/mongo_c_driver-src/${notice}"
                        "${repo_root}/dist/mongo-c-driver-${notice}.txt")
     endforeach()
+elseif(PACKAGE STREQUAL "highs")
+    file(COPY_FILE "${BUILD_DIR}/_deps/highs_upstream-src/LICENSE.txt"
+                   "${repo_root}/dist/highs-LICENSE.txt")
+    file(COPY_FILE "${BUILD_DIR}/_deps/highs_upstream-src/THIRD_PARTY_NOTICES.md"
+                   "${repo_root}/dist/highs-THIRD_PARTY_NOTICES.md")
 endif()
 
 message("")

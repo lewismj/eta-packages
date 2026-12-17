@@ -1,0 +1,703 @@
+;;; optim/highs.eta
+;;; Linear, whole-number and convex quadratic optimisation with HiGHS, through
+;;; the eta-highs native sidecar.
+;;;
+;;; A model has variables and rows. It finds the values of the variables that
+;;; make
+;;;
+;;;     cost'x + x'Qx / 2 + offset
+;;;
+;;; smallest (or largest), with each variable between its bounds and each row,
+;;; a weighted sum of variables, between its limits.
+;;;
+;;; Variables and rows are numbered from 0 in the order they are added. A bound
+;;; or limit that is not there is #f. A row's coefficients are a list of
+;;; (variable . coefficient), or a vector with one for every variable.
+;;;
+;;; The model lives in HiGHS between solves: change it and solve again, and
+;;; HiGHS carries on from where it was. It belongs to the actor that made it.
+;;; To give it to another, send (highs:model->data m).
+;;;
+;;; Errors are tagged highs:invalid for an argument that makes no sense, and
+;;; highs:solver for trouble inside HiGHS. That a model has no answer is not an
+;;; error: look at highs:status.
+
+(module optim.highs
+  (import std.collections)
+  (export
+    highs:version
+    ;; Models
+    highs:make-model
+    highs:model?
+    highs:copy-model
+    highs:model->data
+    highs:data->model
+    highs:read-model
+    highs:write-model
+    highs:num-vars
+    highs:num-rows
+    ;; Variables
+    highs:add-var!
+    highs:add-int-var!
+    highs:add-binary-var!
+    highs:add-semi-var!
+    highs:add-vars!
+    highs:set-cost!
+    highs:set-bounds!
+    highs:set-type!
+    highs:delete-vars!
+    ;; Rows
+    highs:add-le!
+    highs:add-ge!
+    highs:add-eq!
+    highs:add-range!
+    highs:add-rows!
+    highs:set-range!
+    highs:set-coefficient!
+    highs:delete-rows!
+    ;; The objective
+    highs:set-sense!
+    highs:set-offset!
+    highs:set-quadratic!
+    ;; Names
+    highs:name-var!
+    highs:name-row!
+    highs:find-var
+    highs:find-row
+    ;; Solving
+    highs:set-option!
+    highs:option
+    highs:set-start!
+    highs:basis
+    highs:set-basis!
+    highs:solve
+    ;; Solutions
+    highs:status
+    highs:optimal?
+    highs:objective
+    highs:bound
+    highs:gap
+    highs:value
+    highs:values
+    highs:activity
+    highs:duals
+    highs:reduced-costs
+    highs:iterations
+    highs:nodes
+    highs:seconds
+    ;; When there is no answer
+    highs:certificate
+    highs:find-conflict)
+  (begin
+
+    ;;@doc (highs:version)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; The version of HiGHS in the sidecar, as a string.
+    ;;@example
+    ;; (highs:version)
+    (defun highs:version () (%highs-version))
+
+    ;; ------------------------------------------------------------------
+    ;; Models
+    ;; ------------------------------------------------------------------
+
+    ;;@doc (highs:make-model . sense)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; An empty model that finds the smallest objective, or the largest when
+    ;; `sense` is 'max.
+    ;;@example
+    ;; (highs:make-model 'max)
+    (define (highs:make-model . sense)
+      (let ((m (%highs-make)))
+        (if (null? sense) m (%highs-set-sense! m (car sense)))))
+
+    ;;@doc (highs:model? x)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Is `x` a model?
+    ;;@example
+    ;; (highs:model? (highs:make-model))
+    (defun highs:model? (x) (%highs-model? x))
+
+    ;;@doc (highs:copy-model m)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; A second model like `m`, options included. Changing one leaves the other
+    ;; as it is.
+    ;;@example
+    ;; (highs:copy-model m)
+    (defun highs:copy-model (m) (%highs-copy m))
+
+    ;;@doc (highs:model->data m)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; The whole model as plain data, which can be printed, stored or sent to
+    ;; another actor: an alist of `sense`, `offset`, `vars` (a vector of
+    ;; #(lower upper cost type name)), `rows` (a vector of
+    ;; #(lower upper coefficients name)), `quadratic` (a list of (i j value))
+    ;; and `options` (an alist).
+    ;;@example
+    ;; (highs:model->data m)
+    (defun highs:model->data (m)
+      (let ((p (%highs-problem m)))
+        (list (cons 'sense (vector-ref p 0))
+              (cons 'offset (vector-ref p 1))
+              (cons 'vars (vector-ref p 2))
+              (cons 'rows (vector-ref p 3))
+              (cons 'quadratic (vector-ref p 4))
+              (cons 'options (vector-ref p 5)))))
+
+    (defun highs:%get (data key default)
+      (let ((entry (assq key data))) (if entry (cdr entry) default)))
+
+    ;;@doc (highs:data->model data)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; A model from what `highs:model->data` gives. Keys that are left out take
+    ;; their usual value.
+    ;;@example
+    ;; (highs:solve (highs:data->model (highs:model->data m)))
+    (defun highs:data->model (data)
+      (let ((m (highs:make-model (highs:%get data 'sense 'min))))
+        (for-each (lambda (option) (%highs-set-option! m (car option) (cdr option)))
+                  (highs:%get data 'options '()))
+        (%highs-set-offset! m (highs:%get data 'offset 0.0))
+        (%highs-add-vars! m (highs:%get data 'vars '()))
+        (%highs-add-rows! m (highs:%get data 'rows '()))
+        (let ((q (highs:%get data 'quadratic '())))
+          (if (null? q) m (%highs-set-quadratic! m q)))))
+
+    ;;@doc (highs:read-model path)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; A model from a file in LP (.lp) or MPS (.mps) format. Find its variables
+    ;; and rows by name with `highs:find-var` and `highs:find-row`.
+    ;;@example
+    ;; (highs:read-model "plan.mps")
+    (defun highs:read-model (path) (%highs-read! (%highs-make) path))
+
+    ;;@doc (highs:write-model m path)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Write the model to a file, in LP or MPS format by its extension, and
+    ;; return `m`. The LP format is easy to read: a good way to see what a
+    ;; program has built.
+    ;;@example
+    ;; (highs:write-model m "plan.lp")
+    (defun highs:write-model (m path) (%highs-write m path))
+
+    ;;@doc (highs:num-vars m)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; How many variables the model has.
+    ;;@example
+    ;; (highs:num-vars m)
+    (defun highs:num-vars (m) (%highs-num-vars m))
+
+    ;;@doc (highs:num-rows m)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; How many rows the model has.
+    ;;@example
+    ;; (highs:num-rows m)
+    (defun highs:num-rows (m) (%highs-num-rows m))
+
+    ;; ------------------------------------------------------------------
+    ;; Variables
+    ;; ------------------------------------------------------------------
+
+    (defun highs:%add-one! (m lower upper cost type)
+      (%highs-add-vars! m (list (list lower upper cost type))))
+
+    ;;@doc (highs:add-var! m lower upper cost)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Add a variable between `lower` and `upper` (#f for no bound), and return
+    ;; its number.
+    ;;@example
+    ;; (define x (highs:add-var! m 0 #f 1.5))
+    (defun highs:add-var! (m lower upper cost) (highs:%add-one! m lower upper cost 'continuous))
+
+    ;;@doc (highs:add-int-var! m lower upper cost)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Add a variable that takes whole numbers only, and return its number.
+    ;;@example
+    ;; (define lots (highs:add-int-var! m 0 400 12.5))
+    (defun highs:add-int-var! (m lower upper cost) (highs:%add-one! m lower upper cost 'integer))
+
+    ;;@doc (highs:add-binary-var! m cost)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Add a variable that is 0 or 1, and return its number.
+    ;;@example
+    ;; (define held? (highs:add-binary-var! m 0))
+    (defun highs:add-binary-var! (m cost) (highs:%add-one! m 0 1 cost 'integer))
+
+    ;;@doc (highs:add-semi-var! m lower upper cost)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Add a variable that is either 0 or between `lower` and `upper`, such as a
+    ;; holding that is not worth having below a certain size. Returns its number.
+    ;;@example
+    ;; (define w (highs:add-semi-var! m 0.005 0.05 0))
+    (defun highs:add-semi-var! (m lower upper cost)
+      (highs:%add-one! m lower upper cost 'semi-continuous))
+
+    ;; The i-th of `x` when it is a vector, and otherwise `x` itself.
+    (defun highs:%at (x i) (if (vector? x) (vector-ref x i) x))
+
+    ;;@doc (highs:add-vars! m n lower upper cost . type)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Add `n` variables at once and return the number of the first. Each of
+    ;; `lower`, `upper` and `cost` is one value for all of them, or a vector with
+    ;; one for each. `type` is 'continuous, 'integer, 'semi-continuous or
+    ;; 'semi-integer.
+    ;;@example
+    ;; (define first-weight (highs:add-vars! m 500 0 0.05 expected-loss))
+    (defun highs:add-vars! (m n lower upper cost . type)
+      (let ((type (if (null? type) 'continuous (car type))))
+        (let loop ((i (- n 1)) (vars '()))
+          (if (< i 0)
+              (%highs-add-vars! m vars)
+              (loop (- i 1)
+                    (cons (list (highs:%at lower i) (highs:%at upper i) (highs:%at cost i) type)
+                          vars))))))
+
+    ;;@doc (highs:set-cost! m var cost)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Change what a unit of the variable adds to the objective.
+    ;;@example
+    ;; (highs:set-cost! m x 2.0)
+    (defun highs:set-cost! (m var cost) (%highs-set-cost! m var cost))
+
+    ;;@doc (highs:set-bounds! m var lower upper)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Change a variable's bounds (#f for none).
+    ;;@example
+    ;; (highs:set-bounds! m x 0 10)
+    (defun highs:set-bounds! (m var lower upper) (%highs-set-bounds! m var lower upper))
+
+    ;;@doc (highs:set-type! m var type)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Change a variable's type: 'continuous, 'integer, 'semi-continuous or
+    ;; 'semi-integer.
+    ;;@example
+    ;; (highs:set-type! m x 'integer)
+    (defun highs:set-type! (m var type) (%highs-set-type! m var type))
+
+    ;;@doc (highs:delete-vars! m vars)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Take variables out. Those after them move down to fill the gap, so
+    ;; numbers kept from before no longer fit. To leave a variable out for a
+    ;; while, set its bounds to 0 and 0 instead.
+    ;;@example
+    ;; (highs:delete-vars! m (list x y))
+    (defun highs:delete-vars! (m vars) (%highs-delete-vars! m vars))
+
+    ;; ------------------------------------------------------------------
+    ;; Rows
+    ;; ------------------------------------------------------------------
+
+    ;;@doc (highs:add-range! m lower upper coefficients)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Add a row: the weighted sum lies between `lower` and `upper` (#f for no
+    ;; limit). Returns its number.
+    ;;@example
+    ;; (highs:add-range! m 0.4 0.6 (list (cons x 1) (cons y 1)))
+    (defun highs:add-range! (m lower upper coefficients)
+      (%highs-add-rows! m (list (list lower upper coefficients))))
+
+    ;;@doc (highs:add-le! m limit coefficients)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Add a row: the weighted sum is at most `limit`. Returns its number.
+    ;;@example
+    ;; (highs:add-le! m 100 (list (cons x 2) (cons y 3)))
+    (defun highs:add-le! (m limit coefficients) (highs:add-range! m #f limit coefficients))
+
+    ;;@doc (highs:add-ge! m limit coefficients)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Add a row: the weighted sum is at least `limit`. Returns its number.
+    ;;@example
+    ;; (highs:add-ge! m 10 (list (cons x 1) (cons y 1)))
+    (defun highs:add-ge! (m limit coefficients) (highs:add-range! m limit #f coefficients))
+
+    ;;@doc (highs:add-eq! m value coefficients)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Add a row: the weighted sum is exactly `value`. Returns its number.
+    ;;@example
+    ;; (highs:add-eq! m 1 (make-vector (highs:num-vars m) 1))
+    (defun highs:add-eq! (m value coefficients) (highs:add-range! m value value coefficients))
+
+    ;;@doc (highs:add-rows! m rows)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Add many rows at once, each a list (lower upper coefficients), or
+    ;; (lower upper coefficients name). Faster than one at a time. Returns the
+    ;; number of the first.
+    ;;@example
+    ;; (highs:add-rows! m (list (list #f 4 (list (cons x 1)))
+    ;;                          (list 1 #f (list (cons x 1) (cons y 1)) "cover")))
+    (defun highs:add-rows! (m rows) (%highs-add-rows! m rows))
+
+    ;;@doc (highs:set-range! m row lower upper)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Change a row's limits (#f for none). With #f for both, the row no longer
+    ;; holds anything back.
+    ;;@example
+    ;; (highs:set-range! m budget #f 120)
+    (defun highs:set-range! (m row lower upper) (%highs-set-range! m row lower upper))
+
+    ;;@doc (highs:set-coefficient! m row var value)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Change one coefficient of a row.
+    ;;@example
+    ;; (highs:set-coefficient! m budget x 2.5)
+    (defun highs:set-coefficient! (m row var value) (%highs-set-coefficient! m row var value))
+
+    ;;@doc (highs:delete-rows! m rows)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Take rows out. Those after them move down to fill the gap, so numbers
+    ;; kept from before no longer fit.
+    ;;@example
+    ;; (highs:delete-rows! m (list budget))
+    (defun highs:delete-rows! (m rows) (%highs-delete-rows! m rows))
+
+    ;; ------------------------------------------------------------------
+    ;; The objective
+    ;; ------------------------------------------------------------------
+
+    ;;@doc (highs:set-sense! m sense)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Find the smallest objective ('min) or the largest ('max).
+    ;;@example
+    ;; (highs:set-sense! m 'max)
+    (defun highs:set-sense! (m sense) (%highs-set-sense! m sense))
+
+    ;;@doc (highs:set-offset! m offset)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; A constant to add to the objective.
+    ;;@example
+    ;; (highs:set-offset! m 100)
+    (defun highs:set-offset! (m offset) (%highs-set-offset! m offset))
+
+    ;;@doc (highs:set-quadratic! m q)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Add x'Qx / 2 to the objective, in place of any quadratic part it had. `q`
+    ;; is a symmetric matrix (a vector of row vectors, as in std.linalg), or a
+    ;; list of (i j value) that gives each pair of variables once. '() takes it
+    ;; away. It has to be convex to be minimised, and concave to be maximised.
+    ;; HiGHS cannot combine it with whole-number or semi-continuous variables.
+    ;;@example
+    ;; (highs:set-quadratic! m covariance)
+    ;; (highs:set-quadratic! m (list (list x x 2.0) (list x y 0.5)))
+    (defun highs:set-quadratic! (m q) (%highs-set-quadratic! m q))
+
+    ;; ------------------------------------------------------------------
+    ;; Names
+    ;; ------------------------------------------------------------------
+
+    ;;@doc (highs:name-var! m var name)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Name a variable, for files and for `highs:find-var`.
+    ;;@example
+    ;; (highs:name-var! m x "cash")
+    (defun highs:name-var! (m var name) (%highs-name-var! m var name))
+
+    ;;@doc (highs:name-row! m row name)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Name a row, for files and for `highs:find-row`.
+    ;;@example
+    ;; (highs:name-row! m r "budget")
+    (defun highs:name-row! (m row name) (%highs-name-row! m row name))
+
+    ;;@doc (highs:find-var m name)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; The number of the variable with this name, or #f.
+    ;;@example
+    ;; (highs:find-var m "cash")
+    (defun highs:find-var (m name) (%highs-find-var m name))
+
+    ;;@doc (highs:find-row m name)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; The number of the row with this name, or #f.
+    ;;@example
+    ;; (highs:find-row m "budget")
+    (defun highs:find-row (m name) (%highs-find-row m name))
+
+    ;; ------------------------------------------------------------------
+    ;; Solving
+    ;; ------------------------------------------------------------------
+
+    ;;@doc (highs:set-option! m name value)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Set one of HiGHS's options by its own name, with - for _. The most useful:
+    ;; `'time-limit` (seconds, for each solve), `'mip-rel-gap` (how near the best
+    ;; possible is near enough for a whole-number model, 0.0001 unless set),
+    ;; `'threads` (1 unless set; 0 for as many as HiGHS likes) and
+    ;; `'log-to-console` (#t to watch it work). A name HiGHS does not know, or a
+    ;; value it will not take, is an error.
+    ;;@example
+    ;; (highs:set-option! m 'time-limit 30)
+    (defun highs:set-option! (m name value) (%highs-set-option! m name value))
+
+    ;;@doc (highs:option m name)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; What an option is set to.
+    ;;@example
+    ;; (highs:option m 'mip-rel-gap)
+    (defun highs:option (m name) (%highs-option m name))
+
+    ;;@doc (highs:set-start! m start)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Give a whole-number model values to start from, one for each variable,
+    ;; such as today's holdings. A good start can save a lot of time.
+    ;;@example
+    ;; (highs:set-start! m (highs:values earlier))
+    (defun highs:set-start! (m start) (%highs-set-start! m start))
+
+    ;;@doc (highs:basis m)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Where the last solve of a linear model came to rest, to start another model
+    ;; of the same shape from, or #f. A model that is solved again starts from its
+    ;; own without being told.
+    ;;@example
+    ;; (highs:set-basis! another (highs:basis m))
+    (defun highs:basis (m) (%highs-basis m))
+
+    ;;@doc (highs:set-basis! m basis)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Start the next solve from a basis that `highs:basis` gave.
+    ;;@example
+    ;; (highs:set-basis! m basis)
+    (defun highs:set-basis! (m basis) (%highs-set-basis! m basis))
+
+    ;;@doc (highs:solve m)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Solve the model. The solution is plain data that later changes to the model
+    ;; do not touch. Look at `highs:status` first: not every model has an answer.
+    ;;@example
+    ;; (let ((s (highs:solve m)))
+    ;;   (if (highs:optimal? s) (highs:values s) (highs:status s)))
+    (defun highs:solve (m) (%highs-solve m))
+
+    ;; ------------------------------------------------------------------
+    ;; Solutions
+    ;; ------------------------------------------------------------------
+
+    ;;@doc (highs:status s)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; How the solve ended: 'optimal, 'infeasible (nothing meets every row and
+    ;; bound), 'unbounded (the objective has no end), 'unbounded-or-infeasible,
+    ;; 'time-limit, 'iteration-limit, 'solution-limit, 'memory-limit,
+    ;; 'objective-bound, 'objective-target, 'interrupt, 'empty or 'unknown.
+    ;;@example
+    ;; (highs:status s)
+    (defun highs:status (s) (hash-map-ref s 'status))
+
+    ;;@doc (highs:optimal? s)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Is this the best there is? For a whole-number model, to within the option
+    ;; `'mip-rel-gap`.
+    ;;@example
+    ;; (highs:optimal? s)
+    (defun highs:optimal? (s) (eq? (highs:status s) 'optimal))
+
+    ;;@doc (highs:objective s)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; The objective of the values found, or #f when there are none. A solve that
+    ;; ran out of time may have found some.
+    ;;@example
+    ;; (highs:objective s)
+    (defun highs:objective (s) (hash-map-ref s 'objective))
+
+    ;;@doc (highs:bound s)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; No values can have a better objective than this; #f when that is not known.
+    ;;@example
+    ;; (highs:bound s)
+    (defun highs:bound (s) (hash-map-ref s 'bound))
+
+    ;;@doc (highs:gap s)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; For a whole-number model, how far the objective may be from the best
+    ;; possible, as a fraction of it. #f for other models.
+    ;;@example
+    ;; (highs:gap s)
+    (defun highs:gap (s) (hash-map-ref s 'gap))
+
+    ;;@doc (highs:values s)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; The value of every variable, as a vector, or #f when none were found.
+    ;;@example
+    ;; (highs:values s)
+    (defun highs:values (s) (hash-map-ref s 'values))
+
+    ;;@doc (highs:value s var)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; The value of one variable.
+    ;;@example
+    ;; (highs:value s x)
+    (defun highs:value (s var)
+      (let ((all (highs:values s)))
+        (if all
+            (vector-ref all var)
+            (error (string-append "highs:value: there are no values, the status is "
+                                  (symbol->string (highs:status s)))))))
+
+    ;;@doc (highs:activity s)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; What every row's weighted sum comes to, as a vector, or #f.
+    ;;@example
+    ;; (vector-ref (highs:activity s) budget)
+    (defun highs:activity (s) (hash-map-ref s 'activity))
+
+    ;;@doc (highs:duals s)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; How fast the objective would change if each row's limit were raised, as a
+    ;; vector: 0 for a row that holds nothing back. #f when there are no values,
+    ;; and for whole-number models, which have no duals.
+    ;;@example
+    ;; (vector-ref (highs:duals s) budget)
+    (defun highs:duals (s) (hash-map-ref s 'duals))
+
+    ;;@doc (highs:reduced-costs s)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; How fast the objective would change if each variable were pushed up from
+    ;; where it is, as a vector: 0 unless the variable is at a bound. #f when
+    ;; `highs:duals` is.
+    ;;@example
+    ;; (vector-ref (highs:reduced-costs s) x)
+    (defun highs:reduced-costs (s) (hash-map-ref s 'reduced-costs))
+
+    ;;@doc (highs:iterations s)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; How many steps the solve took.
+    ;;@example
+    ;; (highs:iterations s)
+    (defun highs:iterations (s) (hash-map-ref s 'iterations))
+
+    ;;@doc (highs:nodes s)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; How many branches a whole-number solve looked at.
+    ;;@example
+    ;; (highs:nodes s)
+    (defun highs:nodes (s) (hash-map-ref s 'nodes))
+
+    ;;@doc (highs:seconds s)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; How long the solve took.
+    ;;@example
+    ;; (highs:seconds s)
+    (defun highs:seconds (s) (hash-map-ref s 'seconds))
+
+    ;; ------------------------------------------------------------------
+    ;; When there is no answer
+    ;; ------------------------------------------------------------------
+
+    ;;@doc (highs:certificate m)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; After a solve that ended 'infeasible, a proof of it that anyone can check:
+    ;; a hash map of `weights`, one for each row, `least` and `most`. Multiply each
+    ;; row by its weight and add them up. By the rows' limits (the lower one where
+    ;; the weight is positive, the upper where it is negative) the total is at
+    ;; least `least`; by the variables' bounds it is at most `most`; and `least`
+    ;; is above `most`. The sum has been done, not just taken from HiGHS.
+    ;;
+    ;; #f when there is no such proof: the model was not infeasible, or is so only
+    ;; because some variables have to be whole numbers.
+    ;;@example
+    ;; (hash-map-ref (highs:certificate m) 'weights)
+    (defun highs:certificate (m) (%highs-certificate m))
+
+    ;;@doc (highs:find-conflict m groups)
+    ;;@category Optimisation
+    ;;@module optim.highs
+    ;; Which rows cannot hold together? `groups` is a list, each element a row or
+    ;; a list of rows that stand or fall as one: a rule that takes 200 rows is one
+    ;; group. Returns the positions in `groups` (from 0) of some that clash, with
+    ;; none to spare: drop any one of them and the rest can be met. #f when all of
+    ;; them can be met together.
+    ;;
+    ;; Variables' bounds and rows in no group always hold; '() means that those
+    ;; clash by themselves. There may be other clashes. It solves the model once
+    ;; for each group, under the model's options; a group that a `'time-limit`
+    ;; leaves in doubt is kept, so the answer may then have some to spare. `m`
+    ;; does not change.
+    ;;@example
+    ;; (highs:find-conflict m (list budget (list cap-a cap-b cap-c)))
+    (defun highs:find-conflict (m groups)
+      (let* ((c (highs:copy-model m))
+             (rows (vector-ref (%highs-problem m) 3))
+             (groups (map (lambda (g) (if (or (pair? g) (null? g)) g (list g))) groups))
+             (drop! (lambda (g) (for-each (lambda (r) (%highs-set-range! c r #f #f)) g)))
+             (restore! (lambda (g)
+                         (for-each
+                           (lambda (r)
+                             (let ((row (vector-ref rows r)))
+                               (%highs-set-range! c r (vector-ref row 0) (vector-ref row 1))))
+                           g)))
+             (status (lambda () (highs:status (%highs-solve c)))))
+        ;; Whether it can be met does not depend on the objective.
+        (%highs-set-quadratic! c '())
+        (let loop ((i 0))
+          (when (< i (%highs-num-vars c))
+            (%highs-set-cost! c i 0)
+            (loop (+ i 1))))
+        (let ((first (status)))
+          (cond
+            ((eq? first 'infeasible)
+             (let loop ((left groups) (i 0) (kept '()))
+               (if (null? left)
+                   (reverse kept)
+                   (begin
+                     (drop! (car left))
+                     (if (eq? (status) 'infeasible)
+                         (loop (cdr left) (+ i 1) kept)
+                         (begin
+                           (restore! (car left))
+                           (loop (cdr left) (+ i 1) (cons i kept))))))))
+            ((or (eq? first 'optimal) (eq? first 'empty)) #f)
+            (#t (error (string-append "highs:find-conflict: cannot tell whether there is one, "
+                                      "the solve ended with " (symbol->string first))))))))))

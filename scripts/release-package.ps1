@@ -13,7 +13,7 @@
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet('duckdb', 'lightgbm', 'http', 'mongodb')]
+    [ValidateSet('duckdb', 'lightgbm', 'http', 'mongodb', 'highs')]
     [string]$Package,
     [Parameter(Mandatory = $true, Position = 1)]
     [string]$Version,

@@ -8,6 +8,7 @@ by a C++ sidecar library, each in its own folder and released on its own.
 | `eta-duckdb` | [`db/duckdb`](db/duckdb) | `db.duckdb` | [DuckDB](https://duckdb.org), in-process SQL |
 | `eta-mongodb` | [`db/mongodb`](db/mongodb) | `db.mongodb` | [MongoDB](https://www.mongodb.com) client, on its C driver |
 | `eta-lightgbm` | [`ml/lightgbm`](ml/lightgbm) | `ml.lightgbm` | [LightGBM](https://github.com/microsoft/LightGBM), gradient boosting |
+| `eta-highs` | [`numerics/highs`](numerics/highs) | `optim.highs` | [HiGHS](https://highs.dev), linear, whole-number and quadratic optimisation |
 | `eta-http` | [`net/http`](net/http) | `net.http` | [libcurl](https://curl.se), an HTTP client |
 
 ## What a package is
@@ -62,7 +63,7 @@ unpacked the Eta bundle: it adds `include/` and `lib/` to the same folder,
 and the bundle's installer copies them with the rest.
 
 You also need CMake 3.28+, a C++23 compiler, Boost 1.88+ (headers), Python 3
-(for the HTTP tests' loopback server) and git. DuckDB, LightGBM, libcurl and the
+(for the HTTP tests' loopback server) and git. DuckDB, LightGBM, libcurl, HiGHS and the
 MongoDB C driver are fetched and built at their pinned versions. On Linux the
 driver needs OpenSSL 3 headers (`libssl-dev`).
 
@@ -74,7 +75,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 `C:/eta` is the Eta install. With vcpkg, add
 `-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
-`-DETA_PACKAGES_DUCKDB=OFF` (or `_LIGHTGBM`, `_HTTP`, `_MONGODB`) leaves a package out,
+`-DETA_PACKAGES_DUCKDB=OFF` (or `_LIGHTGBM`, `_HTTP`, `_MONGODB`, `_HIGHS`) leaves a package out,
 and a package also configures on its own: `cmake -S db/duckdb ...`.
 
 Build in Release: the SDK is a Release build, and on Windows Debug and Release
@@ -115,6 +116,7 @@ db/duckdb/       eta-duckdb: eta.toml, src/ (Eta and C++), tests/, cmake/
 db/mongodb/      eta-mongodb, with examples/
 ml/lightgbm/     eta-lightgbm, with examples/
 net/http/        eta-http, with examples/ (run by its smoke test)
+numerics/highs/  eta-highs, with examples/ (run by its smoke test)
 docs/            package guides; docs/plan/ for packages being designed
 cmake/           EtaVersion.cmake
 scripts/         release-package.*
@@ -122,5 +124,5 @@ scripts/         release-package.*
 
 ## Licence
 
-Apache 2.0, as Eta ([LICENSE.txt](LICENSE.txt)). DuckDB, LightGBM, libcurl
-and the MongoDB C driver keep their own licences.
+Apache 2.0, as Eta ([LICENSE.txt](LICENSE.txt)). DuckDB, LightGBM, libcurl,
+HiGHS and the MongoDB C driver keep their own licences.

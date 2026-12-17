@@ -1,0 +1,80 @@
+[package]
+name = "eta-highs"
+version = "0.1.0"
+license = "MIT"
+
+[compatibility]
+eta = ">=0.4.0, <0.5"
+
+[native]
+kind = "sidecar"
+abi = "eta-native-v1"
+id = "eta.highs.sidecar"
+entry = "eta_register_highs_extension_v1"
+# Declared primitives make the sidecar load on first call: a program that
+# never solves anything never loads it. Must match what the library registers;
+# eta_highs_unit_tests compares the two.
+primitives = [
+  "%highs-version/0",
+  "%highs-make/0",
+  "%highs-model?/1",
+  "%highs-num-vars/1",
+  "%highs-num-rows/1",
+  "%highs-add-vars!/2",
+  "%highs-add-rows!/2",
+  "%highs-delete-vars!/2",
+  "%highs-delete-rows!/2",
+  "%highs-set-cost!/3",
+  "%highs-set-bounds!/4",
+  "%highs-set-type!/3",
+  "%highs-set-range!/4",
+  "%highs-set-coefficient!/4",
+  "%highs-set-sense!/2",
+  "%highs-set-offset!/2",
+  "%highs-set-quadratic!/2",
+  "%highs-name-var!/3",
+  "%highs-name-row!/3",
+  "%highs-find-var/2",
+  "%highs-find-row/2",
+  "%highs-set-option!/3",
+  "%highs-option/2",
+  "%highs-solve/1",
+  "%highs-set-start!/2",
+  "%highs-basis/1",
+  "%highs-set-basis!/2",
+  "%highs-certificate/1",
+  "%highs-problem/1",
+  "%highs-copy/1",
+  "%highs-read!/2",
+  "%highs-write/2",
+]
+
+[[native.targets]]
+triple = "x86_64-pc-windows-msvc"
+artifact = "libs/amd64/eta_highs.dll"
+sha256 = "cc6e93965e96a0f06e0782779842e209cbafe2cf5af73bc1ac1afc7887e035ef"
+url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.1.0/eta_highs-x86_64-pc-windows-msvc.dll"
+
+[[native.targets]]
+triple = "x86_64-unknown-linux-gnu"
+artifact = "libs/amd64/libeta_highs.so"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.1.0/libeta_highs-x86_64-unknown-linux-gnu.so"
+
+[[native.targets]]
+triple = "aarch64-unknown-linux-gnu"
+artifact = "libs/arm64/libeta_highs.so"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.1.0/libeta_highs-aarch64-unknown-linux-gnu.so"
+
+[[native.targets]]
+triple = "x86_64-apple-darwin"
+artifact = "libs/amd64/libeta_highs.dylib"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.1.0/libeta_highs-x86_64-apple-darwin.dylib"
+
+[[native.targets]]
+triple = "aarch64-apple-darwin"
+artifact = "libs/arm64/libeta_highs.dylib"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.1.0/libeta_highs-aarch64-apple-darwin.dylib"
