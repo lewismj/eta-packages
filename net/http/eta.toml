@@ -1,10 +1,10 @@
 [package]
 name = "eta-http"
-version = "0.2.1"
+version = "0.3.0"
 license = "Apache-2.0"
 
 [compatibility]
-eta = ">=0.4.4, <0.5"
+eta = ">=0.5.0, <0.6"
 
 [native]
 kind = "sidecar"
@@ -15,29 +15,29 @@ entry = "eta_register_http_extension_v1"
 [[native.targets]]
 triple = "x86_64-pc-windows-msvc"
 artifact = "libs/amd64/eta_http.dll"
-sha256 = "8ce76f7250687dc7ddea6d029a210f8b29aefd6d28d0af639fb36260c7d94000"
-url = "https://github.com/lewismj/eta-packages/releases/download/http-v0.2.1/eta_http-x86_64-pc-windows-msvc.dll"
+sha256 = "338714a7a3b29d0bfd5ed8276160ab0680ad39c92931423b32584d52053b4d02"
+url = "https://github.com/lewismj/eta-packages/releases/download/http-v0.3.0/eta_http-x86_64-pc-windows-msvc.dll"
 
 [[native.targets]]
 triple = "x86_64-unknown-linux-gnu"
 artifact = "libs/amd64/libeta_http.so"
-sha256 = "94ad3a94a2c0f378791b3b9e650d73b7517b4ad01269be43be642cecaec52380"
-url = "https://github.com/lewismj/eta-packages/releases/download/http-v0.2.1/libeta_http-x86_64-unknown-linux-gnu.so"
+sha256 = "45e235a55ff3f4e5288b653e9ef9d1034f0c599fe98d565324a372c1ecf43222"
+url = "https://github.com/lewismj/eta-packages/releases/download/http-v0.3.0/libeta_http-x86_64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "aarch64-unknown-linux-gnu"
 artifact = "libs/arm64/libeta_http.so"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/http-v0.2.1/libeta_http-aarch64-unknown-linux-gnu.so"
+url = "https://github.com/lewismj/eta-packages/releases/download/http-v0.3.0/libeta_http-aarch64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "x86_64-apple-darwin"
 artifact = "libs/amd64/libeta_http.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/http-v0.2.1/libeta_http-x86_64-apple-darwin.dylib"
+url = "https://github.com/lewismj/eta-packages/releases/download/http-v0.3.0/libeta_http-x86_64-apple-darwin.dylib"
 
 [[native.targets]]
 triple = "aarch64-apple-darwin"
 artifact = "libs/arm64/libeta_http.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/http-v0.2.1/libeta_http-aarch64-apple-darwin.dylib"
+url = "https://github.com/lewismj/eta-packages/releases/download/http-v0.3.0/libeta_http-aarch64-apple-darwin.dylib"

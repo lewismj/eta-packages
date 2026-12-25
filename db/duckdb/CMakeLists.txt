@@ -201,7 +201,7 @@ target_link_libraries(eta_duckdb_unit_tests PRIVATE
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # eta_core uses nng, a shared library in the Eta install. eta has it loaded
     # when it loads the sidecar; this program has to link it.
-    target_link_libraries(eta_duckdb_unit_tests PRIVATE "${ETA_STDLIB_DIR}/../lib/libnng.so.1")
+    target_link_libraries(eta_duckdb_unit_tests PRIVATE "${ETA_STDLIB_DIR}/../lib/libnng.so.2")
 endif()
 if(ETA_DUCKDB_NEEDS_RUNTIME_DLL_COPY)
     add_custom_command(TARGET eta_duckdb_unit_tests POST_BUILD

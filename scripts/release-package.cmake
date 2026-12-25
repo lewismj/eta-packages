@@ -70,6 +70,17 @@ if(NOT DEFINED BUILD_DIR OR "${BUILD_DIR}" STREQUAL "")
 endif()
 get_filename_component(BUILD_DIR "${BUILD_DIR}" ABSOLUTE BASE_DIR "${repo_root}")
 
+# Make runs one job at a time unless told otherwise. nproc counts only the
+# CPUs this process may use, so it honours taskset. (NMake has no jobs.)
+set(build_parallel "")
+if(NOT CMAKE_HOST_WIN32)
+    execute_process(COMMAND nproc OUTPUT_VARIABLE jobs
+                    OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE rc)
+    if(rc EQUAL 0 AND jobs MATCHES "^[0-9]+$")
+        set(build_parallel --parallel ${jobs})
+    endif()
+endif()
+
 # -- 1. Version, in [package] and in every url -------------------------------
 file(READ "${manifest_path}" manifest)
 string(REPLACE "\r\n" "\n" manifest "${manifest}")
@@ -102,7 +113,7 @@ if(NOT EXISTS "${BUILD_DIR}/CMakeCache.txt")
         message(FATAL_ERROR "Configure failed")
     endif()
 endif()
-execute_process(COMMAND "${CMAKE_COMMAND}" --build "${BUILD_DIR}" --config Release --target ${target}
+execute_process(COMMAND "${CMAKE_COMMAND}" --build "${BUILD_DIR}" --config Release ${build_parallel} --target ${target}
                 RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "Build of ${target} failed")
@@ -111,7 +122,7 @@ endif()
 # -- 3. Tests ----------------------------------------------------------------
 if(NOT SKIP_TESTS)
     # The tests build their own executables (unit tests) first.
-    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${BUILD_DIR}" --config Release
+    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${BUILD_DIR}" --config Release ${build_parallel}
                     RESULT_VARIABLE rc)
     if(NOT rc EQUAL 0)
         message(FATAL_ERROR "Build failed")

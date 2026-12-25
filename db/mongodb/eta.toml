@@ -1,11 +1,11 @@
 [package]
 name = "eta-mongodb"
-version = "0.1.0"
+version = "0.2.0"
 license = "Apache-2.0"
 description = "MongoDB client for Eta (db.mongodb), backed by the MongoDB C driver."
 
 [compatibility]
-eta = ">=0.4.4, <0.5"
+eta = ">=0.5.0, <0.6"
 
 [native]
 kind = "sidecar"
@@ -56,29 +56,29 @@ primitives = [
 [[native.targets]]
 triple = "x86_64-pc-windows-msvc"
 artifact = "libs/amd64/eta_mongodb.dll"
-sha256 = "0395a38111caaed374099ecdefa1b4d87fb3f5786a7dff0fb7d97d22addab1bf"
-url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.1.0/eta_mongodb-x86_64-pc-windows-msvc.dll"
+sha256 = "28d3f611140a2d13caf87b730fde1be11556ca69ac8b61003f71973d89c641fd"
+url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.2.0/eta_mongodb-x86_64-pc-windows-msvc.dll"
 
 [[native.targets]]
 triple = "x86_64-unknown-linux-gnu"
 artifact = "libs/amd64/libeta_mongodb.so"
-sha256 = "d59cbbc88af9c111a3ac37a1597db63196d6c1788943e8d5abf7d7d138982a09"
-url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.1.0/libeta_mongodb-x86_64-unknown-linux-gnu.so"
+sha256 = "174132c8fb6c91e1a0a6d47e20485da0b26c9c018284573c0bf243b3dc2ed388"
+url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.2.0/libeta_mongodb-x86_64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "aarch64-unknown-linux-gnu"
 artifact = "libs/arm64/libeta_mongodb.so"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.1.0/libeta_mongodb-aarch64-unknown-linux-gnu.so"
+url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.2.0/libeta_mongodb-aarch64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "x86_64-apple-darwin"
 artifact = "libs/amd64/libeta_mongodb.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.1.0/libeta_mongodb-x86_64-apple-darwin.dylib"
+url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.2.0/libeta_mongodb-x86_64-apple-darwin.dylib"
 
 [[native.targets]]
 triple = "aarch64-apple-darwin"
 artifact = "libs/arm64/libeta_mongodb.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.1.0/libeta_mongodb-aarch64-apple-darwin.dylib"
+url = "https://github.com/lewismj/eta-packages/releases/download/mongodb-v0.2.0/libeta_mongodb-aarch64-apple-darwin.dylib"

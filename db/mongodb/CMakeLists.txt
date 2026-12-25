@@ -144,7 +144,7 @@ eta_mongodb_configure_target(eta_mongodb_unit_tests)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # eta_core uses nng, a shared library in the Eta install. eta has it loaded
     # when it loads the sidecar; this program has to link it.
-    target_link_libraries(eta_mongodb_unit_tests PRIVATE "${ETA_STDLIB_DIR}/../lib/libnng.so.1")
+    target_link_libraries(eta_mongodb_unit_tests PRIVATE "${ETA_STDLIB_DIR}/../lib/libnng.so.2")
 endif()
 add_test(NAME eta_mongodb_unit_tests
     COMMAND eta_mongodb_unit_tests ${CMAKE_CURRENT_SOURCE_DIR})

@@ -14,7 +14,7 @@ prebuilt sidecar):
 
 ```toml
 [dependencies]
-eta-duckdb = { git = "https://github.com/lewismj/eta-packages", tag = "duckdb-v0.2.1", subdir = "db/duckdb" }
+eta-duckdb = { git = "https://github.com/lewismj/eta-packages", tag = "duckdb-v0.3.0", subdir = "db/duckdb" }
 ```
 
 Its sidecar loads the first time a DuckDB primitive is called (its

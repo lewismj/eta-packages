@@ -1,10 +1,10 @@
 [package]
 name = "eta-highs"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
 
 [compatibility]
-eta = ">=0.4.4, <0.5"
+eta = ">=0.5.0, <0.6"
 
 [native]
 kind = "sidecar"
@@ -52,29 +52,29 @@ primitives = [
 [[native.targets]]
 triple = "x86_64-pc-windows-msvc"
 artifact = "libs/amd64/eta_highs.dll"
-sha256 = "cc6e93965e96a0f06e0782779842e209cbafe2cf5af73bc1ac1afc7887e035ef"
-url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.1.0/eta_highs-x86_64-pc-windows-msvc.dll"
+sha256 = "1e3d27f84adf60bb4c7049b536e7960ef3e447a8933161f27b4eb6e203439035"
+url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.2.0/eta_highs-x86_64-pc-windows-msvc.dll"
 
 [[native.targets]]
 triple = "x86_64-unknown-linux-gnu"
 artifact = "libs/amd64/libeta_highs.so"
-sha256 = "d4b29ff0840c6abb56f5d7913e482901028c2991e01804c0c3f3a415e0795317"
-url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.1.0/libeta_highs-x86_64-unknown-linux-gnu.so"
+sha256 = "7807cd52b6e7dc09124e4f6eaf02f6cee4275f727e42d2053e19bb670b7bbe38"
+url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.2.0/libeta_highs-x86_64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "aarch64-unknown-linux-gnu"
 artifact = "libs/arm64/libeta_highs.so"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.1.0/libeta_highs-aarch64-unknown-linux-gnu.so"
+url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.2.0/libeta_highs-aarch64-unknown-linux-gnu.so"
 
 [[native.targets]]
 triple = "x86_64-apple-darwin"
 artifact = "libs/amd64/libeta_highs.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.1.0/libeta_highs-x86_64-apple-darwin.dylib"
+url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.2.0/libeta_highs-x86_64-apple-darwin.dylib"
 
 [[native.targets]]
 triple = "aarch64-apple-darwin"
 artifact = "libs/arm64/libeta_highs.dylib"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.1.0/libeta_highs-aarch64-apple-darwin.dylib"
+url = "https://github.com/lewismj/eta-packages/releases/download/highs-v0.2.0/libeta_highs-aarch64-apple-darwin.dylib"
